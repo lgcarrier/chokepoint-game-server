@@ -1,0 +1,79 @@
+/* Use the game’s match typography, atlas, score, health and ammo styling. */
+#cp-local {
+  z-index: 11000;
+  --team: #81d7bc;
+  user-select: none;
+}
+#cp-local[data-connection="playing"] { pointer-events: auto; }
+#cp-local[data-team="MRC"] { --team: var(--amber); }
+#cp-local .local-notice, #cp-local .local-help {
+  position: absolute;
+  top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  gap: .75em;
+  width: min(90vw, 28em);
+  padding: 1.5em;
+  background: rgb(11 14 16 / 94%);
+  border-top: 3px solid var(--team);
+  box-shadow: 0 1em 4em #0006;
+}
+#cp-local .local-notice small {
+  font: 600 .75em var(--f-mono);
+  color: var(--team);
+  letter-spacing: .15em;
+}
+#cp-local .local-notice strong { font: 800 1.8em/1.05 var(--f-label); }
+#cp-local .local-notice span { color: var(--bone-dim); }
+#cp-local .local-notice a {
+  justify-self: start;
+  margin-top: .75em;
+  background: var(--amber);
+  color: var(--ink);
+  text-decoration: none;
+  padding: .55em .85em;
+  pointer-events: auto;
+}
+#cp-local .local-notice a:hover { background: var(--signal-hot); }
+#cp-local .local-help {
+  grid-template-columns: max-content auto;
+  font-size: min(.95em, 3.3vh);
+  width: max-content;
+  max-width: 95vw;
+  gap: .45em 1em;
+  z-index: 1;
+}
+#cp-local kbd { font: bold .94em var(--f-mono); color: var(--team); }
+#cp-local .local-label, #cp-local .local-money, #cp-local .local-mouse {
+  background: var(--plate);
+  padding: .28em .6em;
+}
+#cp-local .local-label {
+  position: absolute;
+  top: var(--match-top); left: var(--match-left);
+  border-left: 3px solid var(--team);
+}
+#cp-local .local-label b { color: var(--team); margin-right: .65em; }
+#cp-local .local-money, #cp-local .match-kit { color: var(--amber); }
+#cp-local .local-mouse {
+  position: absolute;
+  bottom: var(--match-bottom); left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  font-size: .84em;
+}
+#cp-local .local-cross {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 22px; height: 22px;
+  transform: translate(-50%,-50%);
+  --line: linear-gradient(to right,#ceffb1 30%,transparent 30% 70%,#ceffb1 70%);
+  background: var(--line) center/100% 2px no-repeat,
+    linear-gradient(to bottom,#ceffb1 30%,transparent 30% 70%,#ceffb1 70%) center/2px 100% no-repeat;
+  filter: drop-shadow(0 1px 1px #000);
+}
+#cp-local progress { display: block; margin-top: .4em; accent-color: var(--team); }
+@media(max-width: 760px) {
+  #cp-local .local-label span, #cp-local .local-mouse { display: none; }
+  #cp-local .cp-match-corner { top: calc(var(--match-top) + 5em); }
+}
