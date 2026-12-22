@@ -3,11 +3,12 @@ import {once} from 'node:events';
 import {pathToFileURL} from 'node:url';
 import {WebSocket,WebSocketServer} from 'ws';
 import {modes} from './game.mjs';
+import {guestServer,httpsOrigin} from './guest.mjs';
 import {serve} from './http.mjs';
 import {createRoom} from './room.mjs';
 import {createPrivateRooms} from './private.mjs';
 
-function connect(socket,rooms,privateRooms,privateOnly) {
+function connect(socket,rooms,privateRooms,privateOnly,guest) {
   let session, count=0, errors=0, start=performance.now();
   const timeout = setTimeout(()=>socket.terminate(),5000);
   const client = {
@@ -40,6 +41,15 @@ function connect(socket,rooms,privateRooms,privateOnly) {
       if (!session.input(packet)) reject('invalidInput');
       return;
     }
+    if (guest) {
+      if (packet.type!=='guest' || packet.room!==guest.room || Object.keys(packet).length!==2)
+        return reject('invalidJoin',true);
+      const result=privateRooms.connectGuest(client,guest);
+      if (result.error) return reject(result.error,true);
+      session=result;
+      clearTimeout(timeout);
+      return;
+    }
     // Legacy test rooms are strictly separate, even with identical modes.
     if (privateOnly || packet.type!=='join' || 'room' in packet || 'invite' in packet) {
       const result=privateRooms.connect(client,packet);
@@ -64,29 +74,48 @@ function connect(socket,rooms,privateRooms,privateOnly) {
   });
 }
 
-export async function startServer({port=8769,privateOptions,publicOrigin}={}) {
+export async function startServer({port=8769,privateOptions,publicOrigin,guestOrigin,guestPort=0,stopInternet}={}) {
   // TLS terminates at an optional same-origin reverse proxy. Do not infer
   // a trusted host or protocol from a forwarded header.
-  const external=publicOrigin ? new URL(publicOrigin) : null;
-  if (external && (external.protocol!=='https:' || external.origin!==publicOrigin))
-    throw TypeError('Expected one exact HTTPS origin without a path');
+  if (publicOrigin && guestOrigin) throw TypeError('Select one proxy mode');
+  const external=publicOrigin ? httpsOrigin(publicOrigin) : null;
   const privateRooms=createPrivateRooms(privateOptions);
   const rooms = new Map();
   const ws = new WebSocketServer({noServer:true,maxPayload:2048,perMessageDeflate:false});
+  const upgrade=(req,socket,head,guest)=>{
+    if (ws.clients.size>=12) return socket.end('HTTP/1.1 503 Busy\r\nConnection: close\r\n\r\n');
+    ws.handleUpgrade(req,socket,head,connection=>connect(connection,rooms,privateRooms,!!external,guest));
+  };
+  let gateway;
   const http = createServer((req,res)=>{
     if (req.headers.host!==host) return res.writeHead(403).end();
-    return serve(req,res,!!external);
+    if (guestOrigin && !gateway) return res.writeHead(503).end();
+    if (stopInternet && req.url==='/stop-internet' && req.method==='POST' &&
+        !req.headers.origin && req.headers['x-chokepoint-host']==='stop') {
+      // Local CLI only. The invitation listener has no host routes.
+      res.writeHead(204).end(stopInternet);
+      return;
+    }
+    return serve(req,res,{privateOnly:!!external,guestOrigin:gateway?.origin});
   });
   http.listen(port,'127.0.0.1');
   await once(http,'listening');
   const url = 'http://127.0.0.1:'+http.address().port;
   const host = external?.host ?? new URL(url).host;
   const expectedOrigin=external?.origin ?? url;
+  if (guestOrigin) {
+    try {
+      gateway=await guestServer({origin:guestOrigin,rooms:privateRooms,upgrade,port:guestPort});
+    } catch (error) {
+      http.close();
+      throw error;
+    }
+  }
   http.on('upgrade',(req,socket,head)=>{
     const {origin} = req.headers;
     if (req.url!=='/socket' || req.headers.host!==host || ((external || origin!==undefined) && origin!==expectedOrigin) ||
         ws.clients.size>=12) return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-    ws.handleUpgrade(req,socket,head,connection=>connect(connection,rooms,privateRooms,!!external));
+    upgrade(req,socket,head);
   });
   const clock = setInterval(()=>{
     const now=performance.now();
@@ -110,15 +139,21 @@ export async function startServer({port=8769,privateOptions,publicOrigin}={}) {
     clearInterval(clock);
     clearInterval(heartbeat);
     for (const client of ws.clients) client.terminate();
-    await Promise.all([new Promise(done=>ws.close(done)),new Promise(done=>http.close(done))]);
+    const listeners=gateway ? [http,gateway.http] : [http];
+    await Promise.all([new Promise(done=>ws.close(done)),...listeners.map(listener=>new Promise(done=>{
+      listener.close(done);
+      listener.closeAllConnections();
+    }))]);
     rooms.clear();
   }
-  return {url,origin:expectedOrigin,close};
+  return {url,origin:expectedOrigin,get active(){return privateRooms.size>0;},guestUrl:gateway?.url,guestOrigin:gateway?.origin,close};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const server=await startServer({port:Number(process.env.PORT || 8769),publicOrigin:process.env.CHOKEPOINT_PUBLIC_ORIGIN});
+  const server=await startServer({port:Number(process.env.PORT || 8769),publicOrigin:process.env.CHOKEPOINT_PUBLIC_ORIGIN,
+    guestOrigin:process.env.CHOKEPOINT_GUEST_ORIGIN,guestPort:Number(process.env.CHOKEPOINT_GUEST_PORT || 8770)});
   console.log('Frimas • Private matches    '+server.origin+'/');
+  if (server.guestUrl) console.log('Forward the invite-only origin to '+server.guestUrl);
   if (server.origin===server.url) console.log('Local test rooms    '+server.url+'/coop    '+server.url+'/versus');
   process.once('SIGINT',server.close);
   process.once('SIGTERM',server.close);

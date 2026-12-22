@@ -54,7 +54,7 @@ export function createRoom(mode,{reserveMs=30_000}={}) {
   const game = createFrimasSimulation({seed,humans,maxRewindTicks:MAX_REWIND_TICKS,onEquipment:journal.onEquipment});
   if (!game.movementState || !MAX_REWIND_TICKS) throw Error('Rebuild chokepoint-game with Phase 4 support');
   const seats = humans.map(id=>({id}));
-  let status='waiting', deadline;
+  let status='waiting', deadline, observer;
   journal.drain(game);
 
   function send(seat,events) {
@@ -66,9 +66,22 @@ export function createRoom(mode,{reserveMs=30_000}={}) {
     seat.lastSentTick=game.tick;
     seat.client.send(packet);
   }
+  // This subscriber is never a seat. It cannot submit input, trigger the
+  // waiting -> playing transition, change a controller or keep a room alive.
+  function observe(events) {
+    observer?.send(snapshot(game,status,null,undefined,events));
+  }
+  function watch(client) {
+    if (observer || status==='ended') return {error:'seatBusy'};
+    observer=client;
+    client.send({type:'welcome',mode,seat:null,role:'spectator',hz:TICK_RATE});
+    observe(journal.restore(game,TICK_RATE));
+    return {leave(){ if (observer===client) observer=undefined; }};
+  }
   function broadcast() {
     const events = journal.drain(game);
     for (const seat of seats) send(seat,events);
+    observe(events);
   }
 
   // Only the admission layer selects a private slot. Resumes always look up
@@ -144,5 +157,5 @@ export function createRoom(mode,{reserveMs=30_000}={}) {
   function hasActiveToken(token) {
     return seats.some(s=>s.client && s.token===token);
   }
-  return {join,advance,expired,reservation,hasActiveToken,get status(){ return status; }};
+  return {join,watch,advance,expired,reservation,hasActiveToken,get status(){ return status; }};
 }

@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {dist} from '../src/game.mjs';
+import {isFrimasAsset} from '../src/frimas-assets.mjs';
+
+test('Frimas guest can load the built page and its transitive browser modules',async()=>{
+  // Catch new boot dependencies in the sibling build without granting them
+  // access automatically. The private browser checks cover runtime requests.
+  const base='https://frimas.test';
+  const page=await readFile(join(dist,'chokepoint.html'),'utf8');
+  const paths=new Set([
+    '/local/client.js','/local/client.css','/local/private.css',
+    '/maps/official/frontenac/scene.js','/registry.json',
+  ]);
+  for (const [,url] of page.matchAll(/(?:src|href)="([^"]+)"/g)) {
+    if (!url.startsWith('data:')) paths.add(new URL(url,base).pathname);
+  }
+  for (const path of paths) {
+    assert.ok(isFrimasAsset(path),path);
+    if (!path.endsWith('.js')) continue;
+    const file=path.startsWith('/local/') ? new URL('../public/'+path.slice(7),import.meta.url) : join(dist,path);
+    const source=await readFile(file,'utf8');
+    for (const [,url] of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([./][^'"]+\.js)['"]/g)) {
+      // start.js can optionally enter other missions. These branches never
+      // run with the required frontenac/defusal parameters.
+      if (path==='/engine/start.js' && url.startsWith('../maps/community/')) continue;
+      if (path==='/engine/runtime.js' && ['./practice/index.js','./solo.js'].includes(url)) continue;
+      paths.add(new URL(url,base+path).pathname);
+    }
+  }
+});
+
+test('Frimas guest can stream equipment, movement, loading art and both audio languages',()=>{
+  for (const path of [
+    '/chokepoint.html','/assets/launcher/loading/c_squadron.webp','/assets/launcher/loading/free_rifles-c4.webp',
+    '/assets/hud/items/killfeed_atlas@2x_hl.png','/assets/vintage/ui/c4-overlay-led.png',
+    '/assets/vintage/roster/gi_7-rh_45_covert_suppressed.webp','/assets/vintage/roster/mr_whiskers.json',
+    '/assets/vintage/locomotion/upper/navtac-stun_grenade.json','/assets/vintage/equipment/red_cell/c4.webp',
+    '/assets/vintage/equipment/c_squadron/defuse-c4.json','/assets/vintage/weapons/arden_r90.webp',
+    '/assets/audio/proving/arsenal/rh_45_covert.wav','/assets/audio/footsteps/snow/r3.wav',
+    '/assets/radio/OPS/defused.wav','/assets/radio/fr-CA/MRC/planted.wav',
+  ]) assert.ok(isFrimasAsset(path),path);
+});
+
+test('every selectable operator can display the supported held items and animation layers',async()=>{
+  const root='/assets/vintage/';
+  const roster=JSON.parse(await readFile(join(dist,root,'roster.json'),'utf8'));
+  for (const skin of [...roster.OPS,...roster.MRC]) {
+    assert.ok(isFrimasAsset(root+'uniforms/'+skin+'.png'),skin);
+    for (const item of ['',...roster.heldItems[skin]]) {
+      if (item==='ballistic_shield') continue; // Unavailable in this pilot.
+      const key=skin+(item ? '-'+item : '');
+      for (const path of ['roster/'+key,'locomotion/upper/'+key,'locomotion/'+skin]) {
+        for (const extension of ['.json','.webp']) {
+          assert.ok(isFrimasAsset(root+path+extension),path+extension);
+        }
+      }
+    }
+  }
+});
+
+test('guest asset paths exclude lobby, training, other missions and arbitrary files',()=>{
+  for (const path of [
+    '/', '/index.html','/launcher.js','/private','/local/lobby.html','/local/lobby.js','/local/lobby.css',
+    '/private/coop','/socket','/src/server.mjs','/.env','/.git/config','/engine/new.js',
+    '/engine/simulation/frimas.js','/engine/solo.js','/assets/ml/model.bin','/assets/ml/policy.json',
+    '/maps/official/frontenac/test.cpmap','/maps/official/nightshift/scene.js','/maps/community/scene.js',
+    '/maps/community/v2/secret.js','/assets/vintage/roster/hostage.webp','/assets/vintage/props/secret.webp',
+    '/assets/audio/footsteps/snow/secret.wav','/assets/radio/OPS/.hidden.wav','/local/../local/client.js',
+    'engine/match.js','/engine//match.js','/engine/match.js?x=1','/local/client.js\n',null,undefined,
+  ]) assert.equal(isFrimasAsset(path),false,String(path));
+});

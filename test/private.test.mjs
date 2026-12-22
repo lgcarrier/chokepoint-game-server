@@ -238,3 +238,75 @@ test('a cancelled waiting match invalidates its link and releases private room c
     const invited=await join(claim(second.hello));
     assert.equal(invited.hello.seat,'MRC-1');
   });
+
+test('one invited spectator can watch both sides without claiming a seat or issuing commands',
+  {timeout:15000},async t=>{
+    const {dial,join,deny}=await fixture(t);
+    let host=await join(create('versus'));
+    const {room}=host.hello;
+    assert.deepEqual(host.hello.spectator,{status:'off'});
+    host.send({type:'inviteSpectator'});
+    const link=await host.read('spectator');
+    assert.equal(link.status,'invited');
+    assert.ok(link.invite && link.invite!==host.hello.invite && link.expiresInMs>0);
+    const watch={type:'watch',room,invite:link.invite};
+    await deny({...watch,invite:host.hello.invite},'invalidInvite');
+    await deny({...watch,type:'join'},'invalidInvite');
+    await deny({...watch,seat:'OPS-0'},'invalidJoin');
+    const attempts=await Promise.all([dial(watch),dial(watch)]);
+    const viewer=attempts.find(p=>p.hello.type==='welcome');
+    const denied=attempts.find(p=>p.hello.type==='error');
+    assert.ok(viewer && denied);
+    assert.equal(denied.hello.code,'invalidInvite');
+    await denied.closed;
+    assert.equal(viewer.hello.role,'spectator');
+    assert.equal(viewer.hello.seat,null);
+    assert.equal(viewer.hello.reserveMs,30000);
+    assert.ok(!viewer.hello.invite && !viewer.hello.spectator);
+    assert.equal((await viewer.state()).status,'waiting');
+    assert.equal((await host.read('spectator')).status,'connected');
+    await deny(resume(viewer.hello),'seatBusy');
+    await deny({...watch,invite:viewer.hello.token},'invalidInvite');
+    await host.close();
+    host=await join(resume(host.hello));
+    assert.deepEqual(host.hello.spectator,{status:'connected'});
+    const guest=await join(claim(host.hello));
+    assert.ok(!guest.hello.spectator);
+    for (const client of [guest,viewer]) {
+      for (const type of ['inviteSpectator','revokeSpectator']) {
+        client.send({type});
+        assert.equal((await client.read('error')).code,'forbidden');
+      }
+    }
+    viewer.send({type:'cancel'});
+    assert.equal((await viewer.read('error')).code,'forbidden');
+    viewer.send({type:'input',seq:1,input:{yaw:2,buy:'ballistic_vest'}});
+    assert.equal((await viewer.read('error')).code,'invalidInput');
+    host.send({type:'input',seq:1,input:{yaw:1}});
+    const applied=await host.state(s=>s.ack===1);
+    const state=await viewer.state(s=>s.tick>=applied.tick);
+    assert.equal(state.status,'playing');
+    assert.equal(player(state,'OPS-0').yaw,1);
+    assert.equal(state.players.length,10);
+    assert.equal(state.players.filter(p=>p.human).length,2);
+    assert.ok(state.players.every(p=>p.observation?.ammo && !p.movement && !p.inventory));
+    assert.ok(applied.players.every(p=>!p.observation));
+    for (const field of ['ack','probe','latencyMs','peerReserveMs','token','invite']) assert.ok(!(field in state));
+
+    await viewer.close();
+    const reserved=await host.read('spectator');
+    assert.ok(reserved.status==='reserved' && reserved.expiresInMs>0 && !reserved.invite);
+    const back=await join(resume(viewer.hello));
+    assert.equal(back.hello.role,'spectator');
+    assert.equal((await host.read('spectator')).status,'connected');
+    await deny(resume(viewer.hello),'invalidToken');
+    host.send({type:'inviteSpectator'});
+    const replacement=await host.read('spectator');
+    assert.equal((await back.read('closed')).reason,'revoked');
+    await deny(resume(back.hello),'invalidToken');
+    const next=await join({...watch,invite:replacement.invite});
+    assert.equal((await host.read('spectator')).status,'connected');
+    host.send({type:'cancel'});
+    for (const peer of [host,guest,next]) assert.equal((await peer.read('closed')).reason,'cancelled');
+    await deny(resume(next.hello),'invalidToken');
+  });

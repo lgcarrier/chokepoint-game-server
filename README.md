@@ -1,6 +1,6 @@
 # Chokepoint match server
 
-The Phase 5 private match pilot runs Frimas Bomb Defusal (`frontenac/defusal`) in an authoritative Node process. Two browser windows join one 5v5 match. Eight scripted Tactical bots fill the other seats. The default links work on a single development machine. This repository does not publish a service.
+The Phase 6 private match pilot runs Frimas Bomb Defusal (`frontenac/defusal`) in an authoritative Node process. Two browser windows join one 5v5 match. Eight scripted Tactical bots fill the other seats. Use the default server for local play or opt into a [temporary internet match](#play-over-the-internet) with a trusted friend and one optional read-only spectator.
 
 ## Run a match
 
@@ -21,6 +21,18 @@ Open [Private matches](http://127.0.0.1:8769/) in Chrome. Choose **Co-op** or **
 - A returning player inherits the actor's current position, equipment and life state. The bot can spend money or die while in control. Both clients can be absent and the clock will still run until the last reservation expires. Hiding a tab releases controls while the connection remains open.
 - **I** opens the host menu during play. After a guest's reservation expires the host can copy a new invitation for the vacant seat. The guest cannot replace the host. If the host stays away, the guest can finish with a bot in that seat. The host can cancel while waiting or confirm **End match** during play. Closing a window alone leaves the room available for reconnection.
 
+### Spectating a private match
+
+**After elimination**, the camera follows a living teammate in third person. Switch between surviving teammates, including bots. If your target dies, the camera moves to the next teammate. If nobody survives, the camera holds until the next round. Your own view returns on respawn. Click inside the game to recapture the mouse.
+
+**To invite a spectator**, choose **Create spectator link** in the waiting room or press **I** as host during play. Copy the link in the Spectator section. Send it privately to one trusted viewer. The viewer can see both teams, live positions and equipment, including behind cover. The stream has no spectator delay. The two player seats and eight bots remain unchanged. On the internet, the viewer clicks **Watch match**. Use separate browser profiles when testing both remote roles on the same machine.
+
+**To watch on a phone**, scan the QR code in the host's spectator section, open the link, then tap **Watch match**. Scanning alone leaves the link available until someone accepts it. Keep the QR code private like the link. The host browser renders it locally for HTTPS invitations. A loopback-only address cannot work from a second device, so it has no code.
+
+On touch screens, use the arrows to switch players. Drag to orbit or look around. Tap the scene to hide or restore the controls, or to close the scoreboard. Select **Both teams** and **Free flight** to move with the **Forward** and **Back** buttons. Mobile viewing requires WebGL 2 and downloads the same Frimas assets as desktop.
+
+The spectator link expires after five minutes or when the room expires. The viewer can reconnect for 30 seconds after disconnection. **Revoke access** immediately invalidates the pending invitation or disconnects the viewer. Create another link to replace them. Spectators cannot start the simulation, keep a room alive, play a character or manage the match.
+
 For local regression tests the older shared addresses below still accept **Open second client**. These two rooms are independent of all private matches. Each mode uses the same starting seats in private and shared rooms.
 
 | Address | Starting seats | Scripted team split |
@@ -30,19 +42,54 @@ For local regression tests the older shared addresses below still accept **Open 
 
 The host listens on IPv4 loopback. The default port is 8769. Set `PORT` to change it or `CHOKEPOINT_GAME_DIR` to specify the official game source directory. Rebuild the game and restart the server after changing the game code. Ctrl+C stops the host and discards every room. For a fresh private match, cancel the existing one and go back to the launcher.
 
+## Play over the internet
+
+Keep the two sibling checkouts, build the game and install dependencies as above. For a temporary trial the host also needs [Cloudflare's cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/). The command accepts a `CLOUDFLARED` executable path, then looks for `.cache/cloudflared` in this checkout and finally checks PATH. The guest only needs a desktop browser with WebGL 2, cookies and JavaScript enabled.
+
+```sh
+cd ~/Developer/chokepoint-game-server
+npm run internet
+```
+
+1. Wait for the local launcher address in the terminal. A [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) assigns a temporary guest hostname. DNS propagation may take a couple of minutes. Keep this computer awake. Use a different `PORT` if the local server is already running.
+2. Open [the local host launcher](http://127.0.0.1:8769/) on this machine. Check that the hint says **Internet match**. Choose **Co-op** or **Versus**, then **Create private match**.
+3. Use **Copy link** and send the complete HTTPS link directly to your friend. The first holder to click **Join match** within five minutes gets guest access. Preview requests alone cannot spend the link. Use **New link** if it was forwarded, stripped of its fragment or lost. This also revokes a pending download. End the match if an unintended guest has already joined.
+4. Your friend opens the link, chooses a language and clicks **Join match**. Allow time for the first load. Local checks saw roughly 84–87 MB of source resources, depending on language and actions. The host's upload speed and tunnel quality affect loading. The game starts when both sockets are ready. Use the same browser profile to reconnect. The 30-second reservation starts on detected disconnect after joining.
+5. Press **I** to replace a guest after the reservation expires or to end the match. To shut down the whole temporary host use Ctrl+C or run `npm run internet:stop` in another terminal in this directory with the same `PORT`. The connector also stops after two hours without a room. A restart creates a new guest hostname and discards all rooms.
+
+The Mac remains the authoritative server. Cloudflare terminates HTTPS and relays [WebSocket traffic](https://developers.cloudflare.com/network/websockets/). The temporary URL is meant for development trials. A tunnel interruption, sleep or process exit can disconnect both players. There is no automatic match persistence or built-in account identity check. Each link is a bearer credential for one trusted recipient. Keep links out of public messages, screenshots, issue reports and logs.
+
+### Guest access
+
+- Only the second loopback listener is forwarded. Before admission it serves the generic invitation shell, two entry resources and a small, rate-limited `POST /admit`. Requests must use the configured hostname. Admission and WebSocket upgrades require the exact HTTPS Origin.
+- The invitation screen removes the fragment immediately. A click redeems the secret in a same-origin POST, atomically consuming it. The response sets a random [host-only cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) with `Secure`, `HttpOnly`, `Path=/` and `SameSite=Strict`. The browser gets up to five minutes to load the guest page, bounded by the room's lifetime.
+- Only the canonical Frimas game URL and the resources listed in `src/frimas-assets.mjs` are available to that guest. Shared renderer helpers, both languages and on-demand equipment remain available. Cached resources require authorization before revalidation. The gateway denies the host menu routes, unrelated playable scenes, training files, map packages and arbitrary filesystem paths.
+- A guest connects to `wss://<guest-host>/socket` with the cookie and sends `{"type":"guest","room":"…"}`. The server selects or resumes the exact role and room bound to the cookie. A viewer uses the same handshake with a separate grant. A profile with a valid grant cannot redeem another invitation until the first grant expires or is revoked. The reconnect token stays in the Node process. The guest can neither create rooms nor use the host's invite and cancel commands. Cancellation, expiry or replacement revokes access. Already downloaded files remain on the guest's device.
+- For a managed proxy, set `CHOKEPOINT_GUEST_ORIGIN` to an exact HTTPS origin without a trailing slash and run `npm start`. Forward that origin's HTTP and WebSocket requests only to `127.0.0.1:8770` (`CHOKEPOINT_GUEST_PORT`) preserving Host and Origin. Keep the host port private. This option is separate from the older trusted proxy mode and does not start a tunnel.
+
 ### Controls
+
+Once both players are in the match, click inside the game to aim. If the browser blocks pointer lock, moving the mouse still turns the view. Hold the cursor near a window edge to keep turning. Press Esc to release the mouse. When testing two clients on one computer, only the focused window receives keyboard and mouse input.
 
 | Key | Action |
 | --- | --- |
-| Click, mouse, left / right button | Capture pointer, aim, fire / secondary |
-| Arrows, Enter, T | Aim, fire, secondary without pointer lock |
-| WASD, Shift, C or Ctrl, Space | Move, walk, crouch, jump |
+| Click, mouse, left button | Capture pointer, look around, fire |
+| Right button | Hold to aim, release to lower. Tap to cycle sniper zoom or stab with the knife. |
+| T | Attach or remove the suppressor (Covert .45 in 3 s, Kestrel M4 in 2 s), toggle burst or change optics. Aim first for the Bauer A-77 and Kron 552. |
+| Arrows, Enter | Turn and fire without pointer lock |
+| WASD, Shift, C or Ctrl, Space | Move, walk, hold to crouch, jump. Crouch in midair to tuck. Release before touching down to land standing if there is room. |
 | E, R | Interact or hold to plant or defuse, reload |
 | 1 / 2 / 3, G / H | Primary / pistol / knife, drop gun / C4 |
 | 4 / 5 / 6 | Hold to prime a frag / flash / smoke grenade, release to throw |
 | B / N, 7 / 8 / 9 / 0, comma / period | Auto-buy / rebuy, buy frag / flash / smoke / kit, primary / pistol ammo |
-| Hold Tab, Esc | Show controls, close the host menu or release pointer |
+| Hold Tab | Show both teams, round scores, kills, deaths and objective points. While alive, expand the radar too. |
+| M, hold Alt, U | Switch between hybrid and retro radar, expand the radar, activate a Spec-Ops drone scan in hybrid mode |
+| Hold F1, Esc | Show controls, close the host menu or release the pointer |
 | I | Manage private match as host |
+| Space, Shift + Space while watching | Follow the next or previous living player |
+| V, H while watching | Switch cameras, hide or restore the HUD |
+| Drag, scroll in third person | Orbit the player, change camera distance |
+| WASD, E / Q in free flight | Fly, rise / descend. Drag to look and scroll to adjust speed. Only an invited spectator with **Both teams** selected can fly. |
 
 ## Repository boundary
 
@@ -52,7 +99,7 @@ The server reads the game build's `dist/engine/simulation/frimas.js` module dire
 
 The Node host uses `ws` for private rooms and the two legacy local rooms. Static serving, fixed-step scheduling and seat ownership live here. The game owns input validation and simulation. This pilot uses a small explicit protocol so the browser can use its native WebSocket API. The earlier Colyseus experiment remains separate.
 
-### Admission
+### Local and trusted proxy admission
 
 All clients use the same-origin `/socket` endpoint. Every successful admission returns a welcome with the seat, mode, 60 Hz tick rate and a fresh reconnect credential. An active connection cannot be displaced. A transient `seatBusy` reply lets the browser retry while an old socket is timing out.
 
@@ -62,9 +109,12 @@ All clients use the same-origin `/socket` endpoint. Every successful admission r
 | `{"type":"join","room":"…","invite":"…"}` | Atomically consume the invitation and assign only the guest seat. |
 | `{"type":"resume","room":"…","token":"…"}` | Resume a disconnected seat and rotate its token. |
 | `{"type":"invite"}` | Host only. Replace the invitation if the guest seat is free. |
+| `{"type":"inviteSpectator"}` | Host only. Create a distinct one-use viewing link and replace any viewer. |
+| `{"type":"watch","room":"…","invite":"…"}` | Consume the viewer invitation and subscribe with `role: "spectator"` and `seat: null`. |
+| `{"type":"revokeSpectator"}` | Host only. Remove viewer access without closing either player socket. |
 | `{"type":"cancel"}` | Host only. Invalidate the room and close its connections. |
 
-The public room UUID grants no access. The link carries a random 32-byte secret in the fragment of `/invite/<mode>/<room>#<secret>`. The browser removes the fragment from the address bar and submits the secret in the first WebSocket message. Copying the resulting game page cannot admit a new player. The player token is scoped to the room in session storage. Invitations and tokens are excluded from shared snapshots and browser diagnostics. The host receives the remaining lifetime of any outstanding invitation on resume.
+The public room UUID grants no access. The link carries a random 32-byte secret in the fragment of `/invite/<mode>/<room>#<secret>`. The separate spectator URL uses `/watch/<mode>/<room>#<secret>`. The browser removes the fragment from the address bar and submits the secret in the first WebSocket message. Copying the resulting game page cannot admit a new player. The player token is scoped to the room in session storage. Invitations and tokens are excluded from shared snapshots and browser diagnostics. The host receives the remaining lifetime of any outstanding invitation on resume.
 
 On loopback the older `{"type":"join","mode":"coop"}` and `versus` requests select shared rooms. Their reconnect token lives only in page memory and goes back in the join message. Reloading discards it.
 
@@ -72,7 +122,8 @@ On loopback the older `{"type":"join","mode":"coop"}` and `versus` requests sele
 
 - Send e.g. `{"type":"input","seq":1,"input":{"forward":1,"yaw":0,"fire":true}}`. Each sequence increases per connection. See the game controller API in `docs/frimas-headless.md` in the sibling checkout for field definitions. Stale sequences are ignored. The server validates each command against the assigned seat, then checks the full frame in the engine. The browser samples at 60 Hz. The queue holds up to six pending commands. When commands bunch up, identical held controls can be coalesced. A held input expires after 250 ms. Buy, drop and weapon selection are never repeated automatically.
 - The room advances one fixed 1/60 s step at a time from a monotonic clock, with up to five catch-up steps per event loop pass. It sends a full presentation snapshot at 20 Hz, including the last applied sequence, server tick, score, poses, objective, events and the recipient's own equipment. Clients interpolate motion and show local camera turns immediately. The authoritative server resolves movement, firing, damage, equipment and round transitions.
-- Private snapshots include `peerReserveMs`. A connected peer has value `null`, an unreserved seat has zero and a disconnected player has the remaining reservation time in milliseconds.
+- An eliminated player receives `observation` loadouts for teammates only. The invited spectator receives these for both teams. The camera uses the game’s existing spectator renderer and local controls. The server sends no player acknowledgments or prediction state to the viewer and rejects gameplay messages from that socket.
+- Private player snapshots include `peerReserveMs`. A connected peer has value `null`, an unreserved seat has zero and a disconnected player has the remaining reservation time in milliseconds.
 
 ## Phase 4 input and timing
 
@@ -91,9 +142,9 @@ Each page echoes an unpredictable server probe. The server timestamps both ends 
 
 The server allows measured round trip plus three ticks of interpolation and two of scheduling tolerance, capped at 15 ticks (250 ms). A ring of the last 16 completed poses interpolates position and animated hitbox height for human firearm traces. The shooter’s eye and aim, world cover, penetration, alive status, armor, damage and ammunition stay current. Knife, grenade and bot attacks use current geometry. The game clears the ring at round boundaries. Offline games leave history disabled.
 
-## Optional private HTTPS origin
+## Older authenticated shared HTTPS origin
 
-For a trusted remote trial, provide a separate authenticated TLS reverse proxy on the same machine and set `CHOKEPOINT_PUBLIC_ORIGIN` to its exact HTTPS origin, for example `https://play.example.test`, without a path or trailing slash. This setting changes origin validation and disables legacy joins. Node still listens on loopback. Nothing in this checkout provisions a proxy, certificate, domain, identity provider or internet access.
+This Phase 5 mode exposes the host launcher as well as guest pages. Use it only with a separate identity gate. For a fully trusted group, provide a separate authenticated TLS reverse proxy on the same machine and set `CHOKEPOINT_PUBLIC_ORIGIN` to its exact HTTPS origin, for example `https://play.example.test`, without a path or trailing slash. This setting changes origin validation and disables legacy joins. Node still listens on loopback. Nothing in this checkout provisions a proxy, certificate, domain, identity provider or internet access.
 
 Forward the whole origin to the same Node process, including WebSocket upgrades for `/socket`. Keep the original Host header and WebSocket Origin, and preserve fragments through any login flow. The server ignores forwarded headers for origin decisions. Use a dedicated origin for this trusted group. Origin checks alone do not authenticate users. Keep the development host off the public internet.
 
@@ -103,18 +154,39 @@ Forward the whole origin to the same Node process, including WebSocket upgrades 
 npm test
 npm run test:private
 npm run test:private:tls
+npm run test:internet
+npm run test:spectate
+npm run test:spectate -- --mode coop
+npm run test:aim
+npm run test:stance
+npm run test:hud
+npm run test:hud -- --mode versus --round
 npm run test:browser
 npm run test:browser -- --round --reconnect
 npm run test:latency
 npm run test:latency -- --stall 100
 ```
 
+The internet suite defaults to a local TLS proxy with a temporary certificate pinned only in the test browser. It exercises both modes, a secure cookie, simultaneous play, a dropped guest socket, bot takeover, rejoin, reload, invitation replay denial, an independent spectator in free flight and revocation of the viewer before ending the match. To test a running temporary host over its real HTTPS origin use `npm run test:internet -- --live http://127.0.0.1:8769/ --mode coop` or select `versus`. The live run uses an isolated Chrome guest, normal certificate checks and the actual internet route. It cancels its test room and skips the second full page load. The three browser contexts run on the host computer.
+
+The spectator suite uses controlled elimination and respawn snapshots inside two test browsers. It checks target cycling, camera position, first-person weapons, the scoreboard and the no-survivor case. A third browser then uses a real spectator invitation, moves the camera in free flight and reconnects. Revocation must leave both players connected and advancing.
+
+The internet suite independently decodes the on-screen spectator QR from a screenshot in memory, checks it against the invitation, then joins with a touch-enabled Chromium phone profile. The profile simulates a phone on the development machine. It does not measure physical camera scanning or mobile GPU performance.
+
+The host uses a pinned copy of the QR encoder in `public/private.js` to keep the private client self-contained. Run `npm run vendor:qr` after updating `uqr`. Verify the generated section with `node tools/vendor-qr.mjs --check`.
+
+The aim test exercises both Spec-Ops seats with and without pointer lock. It checks the centered sights, 52° field of view, crosshair, aimed shots and both suppressor animations against the server’s ammunition and shot events.
+
+The stance test turns two co-op players toward each other. It checks the other player's Vintage mesh height on crouch and release, both midair poses, the ground shadow and the first landing pose in each direction. It saves screenshots under `output/stance-OPS-*`.
+
+The HUD suite checks aiming, firing, movement, the original crosshair, radar modes and the Tab scoreboard for both players in English and French. Versus simulates a blocked pointer lock request for the host and a missing pointer lock API for the guest. Use `--round` to follow the match through a round transition.
+
 The private browser suite plays both modes with separate contexts, reloads the host and guest, tests a delayed socket close and a simulated page restoration and rejects a third browser with the consumed invitation. The TLS suite needs OpenSSL with `req -addext`. It maps a test name to loopback inside Chrome, pins an ephemeral certificate, checks HTTPS and WSS, renews the link and replaces a guest after a shortened reservation. It stubs clipboard writes and masks the invitation in the screenshot.
 
-The tests bind ephemeral loopback ports. The browser checks require installed Chrome or `CHROME_EXECUTABLE`. They open two independent contexts, issue real key events, verify their assigned cameras and ammunition, compare same-tick poses and observe bot takeover. The optional longer check also exercises smoke and a co-op round transition. The reconnect option interrupts the versus browser connection and checks automatic seat recovery. Screenshots go to ignored `output/`. Socket tests cover isolation, rejection, stale controls, input expiry, both players leaving and successful token rotation on rejoin. Run the offline regression suite in the game checkout separately.
+The default tests bind ephemeral loopback ports. The browser checks require installed Chrome or `CHROME_EXECUTABLE`. They open two independent contexts, issue real key events, verify their assigned cameras and ammunition, compare same-tick poses and observe bot takeover. The optional longer check also exercises smoke and a co-op round transition. The reconnect option interrupts the versus browser connection and checks automatic seat recovery. Screenshots go to ignored `output/`. Socket tests cover isolation, rejection, stale controls, input expiry, both players leaving and successful token rotation on rejoin. Run the offline regression suite in the game checkout separately.
 
 The latency harness delays both directions of two browser WebSockets in FIFO order. Default simulated round trips are 50, 100 and 200 ms with up to 8 ms jitter per leg. Change them with `--rtt 50,100,200 --jitter 8`. The optional stall holds the release command and subsequent packets for an additional interval. Reports in `output/latency.json` and `output/latency-stall.json` measure time from keypress to visible motion and first acknowledged frame, matching server poses, corrections, settled errors and rewind age. The event age at snapshot delivery can include up to three ticks after the historical ray was sampled. Run these checks without competing browser benchmarks for cleaner timings.
 
 ## Scope and limits
 
-The pilot caps private rooms at four and simultaneous WebSockets at twelve. These are resource limits, not measured capacity. Rooms run in one Node process and disappear on restart. There is no built-in account authentication, matchmaking, TLS termination or public listener. All ten poses and the bomb state reach both clients, including information behind cover. Enemy visibility filtering, load testing, packet loss and real internet latency testing remain open. Do not expose this development host on a network. The simulation retains Phase 2's simplified rifle optics and unavailable shield purchases. The client renders a spectator weapon and a reduced local HUD. Audio, feel and balance still need human playtesting.
+The pilot caps private rooms at four and simultaneous WebSockets at twelve. These are resource limits, not measured capacity. Rooms run in one Node process and disappear on restart. There is no built-in account authentication, matchmaking, TLS termination or public listener. All ten poses and the bomb state reach both clients, including information behind cover. Enemy visibility filtering, load testing, packet loss and two-device internet playtesting remain open. Keep the development host port private. The simulation supports held aim on the two rifles with switchable optics. Shield purchases remain unavailable. The client uses the game's spectator weapon, first-person crosshair and tactical radar. The multiplayer scoreboard and equipment display read the server snapshots. Audio, feel and balance still need human playtesting.

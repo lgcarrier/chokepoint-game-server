@@ -3,6 +3,7 @@
   z-index: 11000;
   --team: #81d7bc;
   user-select: none;
+  outline: none;
 }
 #cp-local[data-connection="playing"] { pointer-events: auto; }
 #cp-local[data-team="MRC"] { --team: var(--amber); }
@@ -49,8 +50,6 @@
   padding: .28em .6em;
 }
 #cp-local .local-label {
-  position: absolute;
-  top: var(--match-top); left: var(--match-left);
   border-left: 3px solid var(--team);
 }
 #cp-local .local-label b { color: var(--team); margin-right: .65em; }
@@ -62,18 +61,96 @@
   text-align: center;
   font-size: .84em;
 }
-#cp-local .local-cross {
-  position: absolute;
-  left: 50%; top: 50%;
-  width: 22px; height: 22px;
-  transform: translate(-50%,-50%);
-  --line: linear-gradient(to right,#ceffb1 30%,transparent 30% 70%,#ceffb1 70%);
-  background: var(--line) center/100% 2px no-repeat,
-    linear-gradient(to bottom,#ceffb1 30%,transparent 30% 70%,#ceffb1 70%) center/2px 100% no-repeat;
-  filter: drop-shadow(0 1px 1px #000);
-}
+#cp-local.free-aim { cursor:none; }
+#cp-local .cp-match-scoreboard { z-index:2; max-height:92vh; overflow:auto; }
+#cp-local .cp-match-scoreboard .local-self { color:var(--amber); }
+#cp-local .cp-match-scoreboard .cp-score-team:first-child h3 { color:#81d7bc; }
+#cp-local .cp-match-scoreboard .cp-score-team:last-child h3 { color:var(--amber); }
+#cp-local .cp-match-scoreboard td:first-child { white-space:nowrap; }
+#cp-local .local-help { max-height:94vh; overflow:auto; }
 #cp-local progress { display: block; margin-top: .4em; accent-color: var(--team); }
 @media(max-width: 760px) {
   #cp-local .local-label span, #cp-local .local-mouse { display: none; }
   #cp-local .cp-match-corner { top: calc(var(--match-top) + 5em); }
+}
+
+#cp-local .clean-observer > * { display:none !important; }
+#cp-local .local-notice:not([hidden]) ~ .local-playing .local-spectator { display:none; }
+#cp-local .local-spectator { z-index:1; }
+#cp-local .local-spectator .sp-card { grid-row:1; grid-column:1; }
+#cp-local .local-spectator .sp-person { justify-content:space-between; }
+#cp-local .local-teammate-vitals { font:600 13px var(--readout); color:var(--side); }
+#cp-local .local-spectator .sp-gun { margin-top:7px; gap:.6em; }
+#cp-local .local-spectator .sp-icon { display:grid; place-items:center; }
+#cp-local .local-spectator .sp-icon > * { width:100%; height:22px; object-fit:contain; }
+#cp-local .local-spectator .sp-ammo { margin-left:auto; }
+#cp-local .local-spectator .sp-utility { color:var(--side); font-size:12px; }
+#cp-local .local-spectator .sp-utility:empty { display:none; }
+#cp-local .local-camera-hint {
+  grid-column:1; grid-row:1; justify-self:end; align-self:end;
+  padding:6px 10px; background:var(--plate); color:var(--cream); text-align:center;
+}
+#cp-local [data-spectator-panel] button {
+  color:var(--cream); background:#26353d; border:1px solid #61737c; border-radius:3px;
+  padding:4px 7px; font:inherit; cursor:pointer;
+}
+#cp-local [data-spectator-panel] button:is(:hover,[aria-expanded=true]) { color:#122328; background:var(--cream); }
+#cp-local [data-spectator-panel] :disabled { opacity:.55; cursor:default; }
+#cp-local .local-help { z-index:3; }
+@media (max-width:890px) {
+  #cp-local .local-camera-hint { grid-row:2; justify-self:center; }
+}
+@media (max-height:540px) {
+  #cp-local .local-camera-hint { display:none; }
+}
+
+/* Spectator gestures stay on the scene. The score sheet scrolls independently. */
+@media (pointer:coarse) {
+  #cp-local:has(.local-spectator:not([hidden]),.clean-observer) { touch-action:none; }
+  #cp-local .local-spectator {
+    left:max(6px,env(safe-area-inset-left)); right:max(6px,env(safe-area-inset-right));
+    bottom:max(6px,env(safe-area-inset-bottom)); gap:4px;
+  }
+  #cp-local .local-spectator .sp-card { padding:5px 8px; }
+  #cp-local .local-spectator .sp-person small { display:none; }
+  #cp-local .local-spectator .sp-name { font-size:15px; }
+  #cp-local .local-spectator .sp-gun { margin-top:0; }
+  #cp-local [data-spectator-panel] { padding:4px; gap:3px; }
+  #cp-local [data-spectator-panel] :is(select,button), #cp-local .local-flight button {
+    min-width:44px; min-height:44px; padding:3px; touch-action:manipulation;
+  }
+  #cp-local .local-flight { display:flex; gap:6px; pointer-events:auto; justify-self:center; }
+  #cp-local .local-flight button {
+    color:var(--cream); background:var(--plate); border:1px solid #61737c; border-radius:4px;
+    padding:4px 12px; touch-action:none; -webkit-touch-callout:none;
+  }
+  #cp-local .local-flight button:active { color:var(--amber); }
+  #cp-local .local-spectator:has([aria-expanded=true]) > :not([data-spectator-panel]) { display:none; }
+  #cp-local .local-playing:has(.local-spectator:not([hidden])) .cp-match-scoreboard {
+    padding:10px; top:auto; bottom:calc(68px + env(safe-area-inset-bottom));
+    transform:translateX(-50%); max-height:calc(100dvh - 116px - var(--sat) - var(--sab));
+    touch-action:pan-y; overscroll-behavior:contain;
+  }
+}
+@media (pointer:coarse) and (min-width:526px) {
+  #cp-local [data-spectator-panel] { flex-wrap:nowrap; }
+  #cp-local .local-playing:has(.local-spectator:not([hidden])) .cp-match-scoreboard {
+    grid-template-columns:repeat(2,minmax(0,1fr)); font-size:13px;
+  }
+}
+@media (pointer:coarse) and (max-width:525px) {
+  #cp-local .local-spectator .sp-card { width:100%; }
+  #cp-local [data-spectator-panel] {
+    display:grid; grid-template-columns:44px minmax(0,1fr) 44px 56px 67px; width:100%;
+  }
+  #cp-local [data-spectator-panel] select { width:100%; }
+  #cp-local [data-spec=side] { grid-row:1; grid-column:4/-1; }
+  #cp-local [data-spec=side][hidden] ~ [data-spec=target] { grid-column:2/5; }
+  #cp-local [data-spec=mode] { grid-column:1/3; }
+  #cp-local [data-spec=stats] { grid-column:3/5; }
+  #cp-local .local-playing:has(.local-spectator:not([hidden])) .cp-match-scoreboard {
+    bottom:calc(115px + env(safe-area-inset-bottom));
+    max-height:calc(100dvh - 165px - var(--sat) - var(--sab));
+  }
+  #cp-local[data-team=both] .local-label { display:none; }
 }

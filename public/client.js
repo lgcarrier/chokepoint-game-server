@@ -9,6 +9,7 @@ const mode = new URLSearchParams(location.search).get('localMatch');
 const { t, itemName, putIcon, killFeed } = window.CPCombatUI;
 const root = document.createElement('section');
 root.id = 'cp-local';
+root.tabIndex = -1;
 root.className = 'cp-round-ui';
 root.dataset.spectatorWorld = '';
 root.innerHTML = `
@@ -22,7 +23,9 @@ root.innerHTML = `
       <span class="match-team-score"></span><strong class="match-clock"></strong><span class="match-team-score"></span>
     </div>
     <p class="cp-match-status"></p>
-    <div class="local-label"><b></b> <span></span></div>
+    <div class="match-navigation">
+      <div class="local-label"><b></b> <span></span></div>
+    </div>
     <div class="cp-match-corner"></div>
     <div class="match-player-info">
       <div class="local-money"></div>
@@ -37,7 +40,7 @@ root.innerHTML = `
       <div class="cp-held"><i></i><span class="match-weapon-name"></span></div>
       <div class="match-ammo-row"><b></b><span></span></div>
     </div>
-    <div class="local-cross"></div>
+    <section class="cp-match-scoreboard" hidden></section>
     <div class="cp-match-prompt" hidden><span></span><progress max="1"></progress></div>
     <div class="local-help" hidden></div>
     <span class="local-mouse"></span>
@@ -47,7 +50,8 @@ document.body.append(root);
 const el = selector => root.querySelector(selector);
 const notice = el('.local-notice'), playing = el('.local-playing');
 const feed = killFeed(el('.cp-match-corner'), player => player.id);
-const help = el('.local-help');
+const help = el('.local-help'), board = el('.cp-match-scoreboard');
+let boardKey, pointer, pinned=false, tabHeld=false;
 const look = {yaw:0,pitch:0};
 let view, prediction, socket, token, seat, state, me, seq = 0, retryAt = 0, connection = 'loading';
 let lastFrame = performance.now(), mouseFallback = false;
@@ -56,17 +60,21 @@ const session=privateMatch({mode,root,notice,t,release,send:packet=>{
   if (socket?.readyState===WebSocket.OPEN) socket.send(JSON.stringify(packet));
 }});
 const active = () => connection === 'playing' && me?.alive && !document.hidden && !session?.managing;
+const viewer=()=>session?.role==='spectator';
+const flyingKeys=new Set(['KeyW','KeyA','KeyS','KeyD','KeyE','KeyQ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
 const grenades = ['frag_grenade','stun_grenade','smoke_grenade'];
 const buys = {
   KeyB:'autobuy', KeyN:'rebuy', Digit7:grenades[0], Digit8:grenades[1], Digit9:grenades[2],
   Digit0:'defusal_kit', Comma:'primammo', Period:'secammo',
 };
 
-for (const [keys,hint] of [
+const playerHelp=[
+  ['Tab',t('Team stats','Tableau des scores')], ['M / Alt',t('Radar mode / overview','Mode du radar / vue d’ensemble')],
   ['WASD',t('Move','Se déplacer')], [t('Shift','Maj'),t('Walk','Marcher')],
   ['C / Ctrl',t('Crouch','S’accroupir')], [t('Space','Espace'),t('Jump','Sauter')],
   ['← ↑ ↓ →',t('Aim','Viser')], [t('LMB / Enter','Clic G / Entrée'),t('Fire','Tirer')],
-  [t('RMB / T','Clic D / T'),t('Weapon mode','Mode de tir')], ['R',t('Reload','Recharger')],
+  [t('Hold RMB','Maintenir le clic droit'),t('Aim · Tap for sniper zoom','Viser · Clic pour la lunette de précision')],
+  ['T',t('Suppressor / burst / scope','Silencieux / rafale / lunette')], ['R',t('Reload','Recharger')],
   ['E',t('Use · Plant · Defuse','Utiliser · Poser · Désamorcer')],
   ['G / H',t('Drop weapon / C4','Lâcher arme / C4')],
   ['1 / 2 / 3',t('Primary / Pistol / Knife','Principale / Pistolet / Couteau')],
@@ -74,12 +82,29 @@ for (const [keys,hint] of [
   ['B / N',t('Auto-buy / Re-buy','Achat auto / Racheter')],
   ['7 / 8 / 9',t('Buy frag / flash / smoke','Acheter frag / flash / fumée')],
   ['0',t('Buy defusal kit','Acheter une trousse')], [', / .',t('Buy primary / pistol ammo','Acheter munitions / pistolet')],
-]) {
-  const key = document.createElement('kbd');
-  key.textContent = keys;
-  const text = document.createElement('span');
-  text.textContent = hint;
-  help.append(key,text);
+];
+function showHelp(pressed) {
+  help.hidden=!pressed || !board.hidden;
+  if (help.hidden) return;
+  const controls=me?.alive ? playerHelp : [
+    [t('Space / Shift + Space','Espace / Maj + Espace'),t('Next / previous player','Joueur suivant / précédent')],
+    ['V',t('Change camera','Changer de caméra')],
+    [t('Drag / scroll','Glisser / molette'),t('Orbit / zoom','Pivoter / zoomer')],
+    ['H',t('Hide or show HUD','Masquer ou afficher l’interface')],
+    ['Tab',t('Team stats','Tableau des scores')],
+    ...(viewer() ? [
+      ['WASD',t('Fly with both teams selected','Vol libre avec les deux équipes')],
+      ['E / Q',t('Fly up / down','Monter / descendre')],
+    ] : []),
+  ];
+  help.replaceChildren();
+  for (const [keys,hint] of controls) {
+    const key=document.createElement('kbd');
+    key.textContent=keys;
+    const text=document.createElement('span');
+    text.textContent=hint;
+    help.append(key,text);
+  }
 }
 
 // Read-only QA diagnostics. Never publish the reconnect credential or socket.
@@ -100,7 +125,11 @@ function announce(next, headline='', detail='') {
   session?.announce(next);
   playing.hidden = next !== 'playing';
   notice.hidden = !playing.hidden;
-  if (notice.hidden) return;
+  if (notice.hidden) {
+    // Waiting-room actions can leave focus on a hidden copy button.
+    root.focus({preventScroll:true});
+    return;
+  }
   if (locked()) document.exitPointerLock();
   write(el('.local-notice strong'),headline);
   write(el('.local-notice span'),detail);
@@ -108,52 +137,111 @@ function announce(next, headline='', detail='') {
   link.hidden = !!session || next !== 'waiting';
   if (!link.hidden) link.href = location.href;
 }
+function updateBoard() {
+  if (board.hidden || !state) return;
+  const carrier=viewer() ? state.objective.carrier : me.team==='MRC' && state.objective.carrier;
+  const key=[seat,carrier,state.score.OPS,state.score.MRC,...state.players.map(p=>
+    [p.id,p.team,p.alive,p.human,p.kills,p.deaths,p.points].join(':'))].join('|');
+  if (boardKey===key) return;
+  boardKey=key;
+  function add(parent,tag,text,cls) {
+    const node=document.createElement(tag);
+    if (text!=null) node.textContent=text;
+    if (cls) node.className=cls;
+    parent.append(node);
+    return node;
+  }
+  board.replaceChildren();
+  for (const team of ['OPS','MRC']) {
+    const group=add(board,'div',null,'cp-score-team');
+    add(group,'h3',team+' · '+state.score[team]);
+    const table=add(group,'table');
+    const header=add(table,'tr');
+    for (const name of [t('Player','Joueur'),t('K','É'),t('D','M'),t('Objectives','Objectifs')]) add(header,'th',name);
+    for (const player of state.players) {
+      if (player.team!==team) continue;
+      const row=add(table,'tr');
+      row.classList.toggle('eliminated',!player.alive);
+      row.classList.toggle('local-self',player.id===seat);
+      const label=player.id===seat ? t('You','Vous') : player.human ? t('Player','Joueur') : 'Bot';
+      const name=add(row,'td',label+' · '+player.id);
+      if (player.alive && player.id===carrier && team==='MRC') add(name,'span','C4','cp-score-c4');
+      for (const stat of [player.kills,player.deaths,player.points]) add(row,'td',stat);
+    }
+  }
+}
+function showBoard(show) {
+  board.hidden=!show;
+  view?.observer.stats.setAttribute('aria-expanded',String(show));
+  view?.radar.overview('Tab',show);
+  if (show) { help.hidden=true; updateBoard(); }
+}
+function spectatorKey(code,reverse) {
+  if (code==='Space') view.observer.cycle(reverse ? -1 : 1);
+  else if (code==='KeyV') view.observer.toggleCamera();
+  else if (code==='KeyH') view.observer.toggleHUD();
+  else if (code==='KeyI' && session?.role!=='host') toggleStats();
+}
+function toggleStats() {
+  pinned=!pinned;
+  showBoard(pinned || tabHeld);
+}
 function showHUD() {
   const {phase,remaining,freezeRemaining,score,round,objective} = state;
   const freeze = phase === 'freeze', planted = phase === 'planted';
   const seconds = Math.ceil(Math.max(0,freeze ? freezeRemaining : remaining));
   const time = Math.floor(seconds/60)+'∶'+String(seconds%60).padStart(2,'0');
-  const mag = me.ammo?.[me.weapon];
-  const held = grenades.find((_,i)=>keys.has('Digit'+(4+i)) && me.grenades?.[grenades[i]]);
-  root.dataset.team = me.team;
-  write(el('.local-label b'),seat);
+  const alive=!!me?.alive;
+  root.dataset.team = me?.team ?? 'both';
+  write(el('.local-label b'),seat ?? t('Spectator','Spectateur'));
   const replacement = state.players.filter(p=>p.human).length === 1;
   const grace = state.peerReserveMs>0 ? ' '+Math.ceil(state.peerReserveMs/1000)+' s' : '';
-  write(el('.local-label span'),me.team+' · '+t('Round ','Manche ')+round +
+  write(el('.local-label span'),(me ? me.team+' · ' : '')+t('Round ','Manche ')+round +
     (replacement ? t(' · Bot substitute',' · Robot remplaçant')+grace : ''));
   write(el('.match-team-score'),'OPS '+score.OPS);
   write(el('.match-team-score:last-child'),score.MRC+' MRC');
   write(el('.match-clock'),(planted ? 'C4 ' : '')+time);
   el('.match-clock').classList.toggle('urgent',planted);
   const phaseLabel = phase === 'roundEnd' ? (state.winner === 'draw' ? t('Draw','Nulle') :
-    state.winner+' · '+t('Round won','Manche gagnée')) : !me.alive ? t('Eliminated','Éliminé') :
+    state.winner+' · '+t('Round won','Manche gagnée')) : !me ? '' : !alive ? t('Eliminated','Éliminé') :
     freeze ? t('Get ready · B to auto-buy','Préparez-vous · B pour achat auto') : '';
   write(el('.cp-match-status'),phaseLabel);
   el('.cp-match-status').hidden = !phaseLabel;
+  updateBoard();
+  el('.match-player-info').hidden=el('.match-ammo').hidden=!alive;
+  if (alive) showEquipment(objective);
+  else {
+    el('.cp-match-prompt').hidden=true;
+    el('.local-mouse').hidden=true;
+  }
+  for (const event of state.events) {
+    if (event.type === 'death') feed.death(event,state.players,seat);
+  }
+}
+function showEquipment(objective) {
+  const mag = me.ammo?.[me.weapon];
+  const held = grenades.find((_,i)=>keys.has('Digit'+(4+i)) && me.grenades?.[grenades[i]]);
   write(el('.match-vital b'),Math.max(0,Math.ceil(me.health)));
   el('.match-vital').classList.toggle('critical',me.health < 30);
   write(el('.match-vital:nth-child(2) b'),Math.ceil(me.armor));
   write(el('.match-kit'),objective.carrier === seat ? 'C4' : me.hasDefusalKit ? t('Kit','Trousse') : '');
   write(el('.local-money'),'$'+me.money);
   const reload = me.reload && t('Reloading','Recharge');
-  write(el('.match-ammo-cue'),held ? t('Release to throw','Relâcher pour lancer') : reload || (mag?.burst ? t('Burst','Rafale') : ''));
+  write(el('.match-ammo-cue'),held ? t('Release to throw','Relâcher pour lancer') : view.weaponView.switching ?
+    t('Switching suppressor','Réglage du silencieux') : reload || (mag?.burst ? t('Burst','Rafale') : ''));
   putIcon(el('.cp-held i'),held || me.weapon,'stats',{suppressed:mag?.silenced});
   write(el('.match-weapon-name'),itemName(held || me.weapon,true));
   write(el('.match-ammo-row b'),held ? me.grenades[held] : mag?.ammo ?? '');
   write(el('.match-ammo-row span'),!held && mag ? '/ '+mag.reserve : '');
-  el('.match-ammo').hidden = !me.alive;
-  el('.local-cross').hidden = !me.alive || me.scopeLevel > 0 || phase === 'roundEnd';
   el('.cp-match-prompt').hidden = objective.actor !== seat || !objective.required;
   if (objective.actor === seat && objective.required) {
     write(el('.cp-match-prompt span'),objective.action === 'plant' ? t('Planting','Pose') : t('Defusing','Désamorçage'));
     el('progress').value = objective.progress/objective.required;
   }
-  write(el('.local-mouse'),mouseFallback ? t('Arrows to aim · Enter to fire','Flèches pour viser · Entrée pour tirer') :
-    t('Click to aim · Tab for controls','Cliquer pour viser · Tab pour les commandes'));
-  el('.local-mouse').hidden = locked() || !help.hidden || !me.alive;
-  for (const event of state.events) {
-    if (event.type === 'death') feed.death(event,state.players,seat);
-  }
+  write(el('.local-mouse'),mouseFallback ?
+    t('Mouse to aim · Click to fire · Esc to release','Souris pour viser · Clic pour tirer · Échap pour libérer') :
+    t('Click to aim · Tab for scores · F1 for controls','Cliquer pour viser · Tab pour les scores · F1 pour les commandes'));
+  el('.local-mouse').hidden = locked() || !help.hidden || !board.hidden || !!session?.managing;
 }
 
 const keys = new Set(), taps = new Set();
@@ -161,22 +249,27 @@ const down = key => keys.has(key) || taps.has(key);
 const actions = new Set([
   'KeyW','KeyS','KeyA','KeyD','KeyE','KeyR','KeyT','KeyG','KeyH','KeyC',
   'ArrowLeft','ArrowRight','ArrowUp','ArrowDown','ControlLeft','ControlRight',
-  'ShiftLeft','ShiftRight','Space','Enter','NumpadEnter','Tab',
+  'ShiftLeft','ShiftRight','Space','Enter','NumpadEnter','Tab','F1',
   'Digit1','Digit2','Digit3','Digit4','Digit5','Digit6',...Object.keys(buys),
 ]);
 function clearInput() {
   keys.clear();
   taps.clear();
-  help.hidden = true;
+  pointer=undefined;
 }
 function send(input) {
-  if (connection === 'playing' && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 16384) {
+  if (me?.alive && connection === 'playing' && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 16384) {
     socket.send(JSON.stringify({type:'input',seq:++seq,input,viewTick:view.viewTick}));
     prediction.predict(seq,input);
   }
 }
 function release() {
   clearInput();
+  help.hidden=true;
+  mouseFallback=false;
+  root.classList.remove('free-aim');
+  pinned=tabHeld=false;
+  showBoard(false);
   send({});
   prediction?.reset();
 }
@@ -196,7 +289,6 @@ function sample() {
     crouch:down('KeyC') || down('ControlLeft') || down('ControlRight'),
     jump:down('Space'), reload:down('KeyR'), interact:down('KeyE'),
     fire:down('mouse0') || down('Enter') || down('NumpadEnter'),
-    secondary:down('mouse2') || down('KeyT'),
   };
   // Send edges for purchases and slot changes, held state for everything else.
   // A short tap between two samples must still reach the host once.
@@ -210,14 +302,23 @@ function sample() {
     if (key === 'Digit3') input.weapon = 'combat_knife';
   }
   input.grenade = grenades.find((id,i)=>down('Digit'+(4+i)) && me.grenades?.[id]);
+  view.weaponView.intent(input,me,state,down('mouse2'),taps.has('KeyT'));
   send(input);
   taps.clear();
 }
 for (const name of ['keydown','keyup']) {
   window.addEventListener(name, event=>{
-    if (event.metaKey || event.altKey) return;
     const code = event.code;
-    // The underlying offline game must never process spectator hotkeys.
+    // Let the game's radar handle its own toggle, overview and drone keys.
+    if (code==='AltLeft' || code==='AltRight') return;
+    // Always release held controls, even when a modifier was pressed later.
+    if ((event.metaKey || event.altKey) && name==='keydown') return;
+    if ((code==='KeyM' || code==='KeyU') && active()) return;
+    if (code==='Escape' && mouseFallback && name==='keydown') release();
+    // Free flight belongs to the neutral observer and never sends inputs.
+    if (viewer() && flyingKeys.has(code) && (name==='keyup' ||
+        (connection==='playing' && window.__G.spectator.mode==='ghost' && !(event.target.closest?.('select') && code.startsWith('Arrow'))))) return;
+    // Consume the remaining shortcuts before the offline observer sees them.
     event.stopImmediatePropagation();
     if (session?.role==='host' && connection==='playing' &&
         (code==='KeyI' || (code==='Escape' && session.managing))) {
@@ -225,11 +326,19 @@ for (const name of ['keydown','keyup']) {
       if (name==='keydown' && !event.repeat) session.toggle();
       return;
     }
-    if (session?.managing || !actions.has(code) || connection !== 'playing') return;
+    if (session?.managing || connection !== 'playing') return;
+    if (!me?.alive && ['Space','KeyV','KeyH','KeyI'].includes(code)) {
+      event.preventDefault();
+      if (name==='keydown' && !event.repeat) spectatorKey(code,event.shiftKey);
+      return;
+    }
+    if (event.target.closest?.('select') && code.startsWith('Arrow')) return;
+    if (!actions.has(code)) return;
     event.preventDefault();
     const pressed = name === 'keydown';
     if (pressed && !event.repeat) window.__G?.audio?.resume?.();
-    if (code === 'Tab') { help.hidden = !pressed; return; }
+    if (code === 'Tab') { tabHeld=pressed; showBoard(pressed || pinned); return; }
+    if (code === 'F1') { showHelp(pressed); return; }
     if (!pressed) keys.delete(code);
     else if (active() && !event.repeat) {
       keys.add(code);
@@ -237,50 +346,92 @@ for (const name of ['keydown','keyup']) {
     }
   },true);
 }
+// Embedded browsers may reject pointer lock, omit the API, or never
+// settle the request. Mouse control is available as soon as the user clicks.
+function useMouseFallback() {
+  if (!locked() && active() && document.activeElement===root) {
+    mouseFallback=true;
+    root.classList.add('free-aim');
+  }
+}
 window.addEventListener('mousedown',event=>{
-  if (event.target.closest?.('#private-menu') || !active()) return;
+  if (event.target.closest?.('button,input,a') || !active()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
-  if (!locked()) {
-    if (event.button !== 0) return;
-    try { root.requestPointerLock()?.catch(()=>{ mouseFallback = true; }); }
-    catch { mouseFallback = true; }
-    return;
+  root.focus({preventScroll:true});
+  if (!locked() && !mouseFallback) {
+    if (event.button!==0 && event.button!==2) return;
+    pointer={x:event.clientX,y:event.clientY};
+    useMouseFallback();
+    try { root.requestPointerLock?.()?.catch(useMouseFallback); }
+    catch { useMouseFallback(); }
+    if (event.button===0) return;
   }
-  const key = 'mouse'+event.button;
+  const key='mouse'+event.button;
   keys.add(key);
   taps.add(key);
 },true);
 window.addEventListener('mouseup',event=>keys.delete('mouse'+event.button),true);
 window.addEventListener('mousemove',event=>{
-  if (!active() || !locked()) return;
+  if (!active() || !(locked() || mouseFallback)) return;
   event.stopImmediatePropagation();
-  if (Math.abs(event.movementX)>400 || Math.abs(event.movementY)>400) return;
-  turn(event.movementX*.0021,event.movementY*.0021);
+  let dx=event.movementX,dy=event.movementY;
+  if (!locked()) {
+    dx=pointer ? event.clientX-pointer.x : 0;
+    dy=pointer ? event.clientY-pointer.y : 0;
+    pointer=event.target.closest?.('button') ? undefined : {x:event.clientX,y:event.clientY};
+  }
+  if (Math.abs(dx)>400 || Math.abs(dy)>400) return;
+  const sensitivity=.0021*view.weaponView.sensitivity;
+  turn(dx*sensitivity,dy*sensitivity);
 },true);
+document.addEventListener('mouseleave',()=>{
+  pointer=undefined;
+  if (!locked()) { keys.delete('mouse0'); keys.delete('mouse2'); }
+});
+document.addEventListener('pointerlockerror',useMouseFallback);
 window.addEventListener('contextmenu',event=>event.preventDefault());
 window.addEventListener('blur',release);
-document.addEventListener('pointerlockchange',()=>{ if (!locked()) release(); else mouseFallback = false; });
+document.addEventListener('pointerlockchange',()=>{
+  if (!locked()) { if (me?.alive) release(); return; }
+  if (!me?.alive) return document.exitPointerLock();
+  pointer=undefined;
+  mouseFallback=false;
+  root.classList.remove('free-aim');
+});
 document.addEventListener('visibilitychange',()=>{ if (document.hidden) release(); });
 
 function snapshot(packet) {
+  const wasAlive=!!me?.alive;
   const reset = !state || state.round !== packet.round || connection === 'reconnecting';
   state = packet;
   me = packet.players.find(p=>p.id===seat);
-  if (!me) throw Error('Missing assigned seat');
-  if (reset) {
+  if (viewer() ? seat!==null : !me) throw Error('Unexpected assigned seat');
+  if (reset || wasAlive!==!!me?.alive) {
     clearInput();
-    feed.clear();
-    look.yaw = me.yaw;
-    look.pitch = me.pitch;
-    turn(0,0); // A bot may return an equivalent yaw outside the input range.
+    help.hidden=true;
+    if (reset) feed.clear();
+    if (me?.alive) {
+      look.yaw = me.yaw;
+      look.pitch = me.pitch;
+      turn(0,0); // A bot may return an equivalent yaw outside the input range.
+      pinned=false;
+      showBoard(tabHeld);
+      if (!session?.managing) root.focus({preventScroll:true});
+    } else {
+      mouseFallback=false;
+      root.classList.remove('free-aim');
+      if (locked()) document.exitPointerLock();
+    }
+    prediction.reset();
   }
-  if (!me.alive) clearInput();
-  if (reset || document.hidden) prediction.reset();
-  if (!document.hidden) prediction.reconcile(packet,me);
+  if (document.hidden) prediction.reset();
+  else if (me?.alive) prediction.reconcile(packet,me);
   view.apply(packet,seat);
   session?.state(packet);
   if (packet.status === 'waiting') {
+    if (viewer()) return announce('waiting',t('Waiting for players','En attente des joueurs'),
+      t('The match starts when both players join.','La partie commence quand les deux joueurs sont là.'));
     announce('waiting',session?.role==='host' ? t('Invite a friend','Invitez un ami') :
       session ? t('Waiting for the host to reconnect','En attente de la reconnexion de l’hôte') :
       t('Waiting for player two','En attente du deuxième joueur'),
@@ -313,12 +464,15 @@ function connect() {
         if (session) session.welcome(packet);
         else token = packet.token;
         seq = retryAt = 0;
+      } else if (session && packet.type==='spectator') {
+        session.updateSpectator(packet);
       } else if (session && packet.type==='invite') {
         session.updateLink(packet);
       } else if (session && packet.type==='closed') {
         if (packet.reason==='ended' && connection==='ended') return;
         session.finish();
-        announce('closed',packet.reason==='cancelled' ? t('Match cancelled','Partie annulée') :
+        announce('closed',packet.reason==='revoked' ? t('Spectator access ended','Accès spectateur révoqué') :
+          packet.reason==='cancelled' ? t('Match cancelled','Partie annulée') :
           t('Match expired','Partie expirée'));
       } else if (packet.type === 'state') {
         if (packet.probe) ws.send(JSON.stringify({type:'pong',id:packet.probe}));
@@ -345,8 +499,7 @@ function connect() {
   };
   ws.onclose = ()=>{
     if (ws!==socket || ['ended','error','closed'].includes(connection)) return;
-    clearInput();
-    prediction.reset();
+    release();
     if (!retryAt) retryAt = performance.now()+29000;
     if (performance.now() >= retryAt) return fail(t('Connection lost','Connexion perdue'));
     announce('reconnecting',t('Reconnecting…','Reconnexion…'),seat || 'Frimas');
@@ -371,11 +524,18 @@ function frame(now) {
   lastFrame = now;
   if (state && !document.hidden) {
     if (active()) {
+      if (mouseFallback && pointer) {
+        // Match offline edge turning so unlimited rotation works in a bounded window.
+        const edge=(x,margin)=>x<margin ? x/margin-1 : x>1-margin ? 1+(x-1)/margin : 0;
+        turn(edge(pointer.x/innerWidth,.12)*2.4*dt,edge(pointer.y/innerHeight,.1)*1.2*dt);
+      }
       turn((keys.has('ArrowRight')-keys.has('ArrowLeft'))*2.4*dt,
         (keys.has('ArrowDown')-keys.has('ArrowUp'))*1.2*dt);
     }
     pump();
-    view.render(dt,me.alive ? look : undefined,prediction.sample(dt));
+    view.render(dt,me?.alive ? look : undefined,me?.alive ? prediction.sample(dt) : undefined,
+      active() && keys.has('mouse2') && !keys.has('KeyE') &&
+        !grenades.some((id,i)=>keys.has('Digit'+(4+i)) && me.grenades?.[id]));
   }
   requestAnimationFrame(frame);
 }
@@ -385,8 +545,9 @@ window.addEventListener('pagehide',()=>{
   connection = 'closed';
   socket?.close();
 });
-createView().then(async result=>{
+createView(playing,MATCH_ROUND_CONFIG,()=>session?.managing).then(async result=>{
   view = result;
+  view.observer.stats.onclick=toggleStats;
   // Import after the game initializes the shared movement definitions.
   const {createMovementPrediction}=await import('/engine/simulation/prediction.js');
   prediction=createReconciliation(createMovementPrediction(window.__G.physics));

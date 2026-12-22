@@ -1,14 +1,21 @@
 // Local rendering protocol. All ten poses are present, even through walls.
 // Never serialize the privileged game object, brains or per-player statistics.
-function player(game,p,self) {
+function loadout(p) {
+  const {health,armor,helmet,hasDefusalKit,inventory,ammo,money,grenades,blindedUntil} = p;
+  return {health,armor,helmet,hasDefusalKit,inventory,ammo,money,grenades,blindedUntil,
+    aiming:p.aiming,silencerUntil:p.silencerUntil};
+}
+
+function player(game,p,self,observedTeam) {
   const {id,team,human,alive,position,yaw,pitch,speed,crouching,crouchBlend,walking,onGround,
     weapon,kills,deaths,points,drawUntil,reload,muzzleUntil,cooldown,punch,scoped,scopeLevel} = p;
   const pose = {id,team,human,alive,position,yaw,pitch,speed,crouching,crouchBlend,walking,onGround,
     weapon,kills,deaths,points,drawUntil,reload,muzzleUntil,cooldown,punch,scoped,scopeLevel,
     presentationEyeHeight:game.eyeHeight(id),magazine:p.ammo[weapon]?.ammo};
-  if (id !== self) return pose;
-  const {health,armor,helmet,hasDefusalKit,inventory,ammo,money,grenades,blindedUntil,cpBlindRemaining} = p;
-  return {...pose,movement:game.movementState(id),health,armor,helmet,hasDefusalKit,inventory,ammo,money,grenades,blindedUntil,cpBlindRemaining};
+  if (id===self) return {...pose,movement:game.movementState(id),...loadout(p),cpBlindRemaining:p.cpBlindRemaining};
+  // Only a separately admitted, read-only viewer has an explicit null seat.
+  if (self===null || (observedTeam && team===observedTeam)) pose.observation=loadout(p);
+  return pose;
 }
 
 export function createJournal() {
@@ -42,14 +49,18 @@ const cues = new Set(['live','roundStart','roundEnd','matchEnd','shot','damage',
 export function snapshot(game,status,seat,ack,journal) {
   const {phase,round,elapsed,roundElapsed,remaining,freezeRemaining,score,winner,reason,
     objective,players,drops} = game.state;
+  // Resolve from the current authoritative roster on every send. A seat ID
+  // survives side changes, bot substitutions and the next round's respawn.
+  const recipient=players.find(p=>p.id===seat);
+  const observedTeam=status==='playing' && recipient?.human && recipient.alive===false ? recipient.team : null;
   const events = journal.events.filter(e=>cues.has(e.type) &&
-    (e.type!=='buy' || e.player===seat) &&
-    (e.type!=='damage' || e.player===seat || e.attacker===seat)
+    (e.type!=='buy' || (seat!==null && e.player===seat)) &&
+    (e.type!=='damage' || (seat!==null && (e.player===seat || e.attacker===seat)))
   ).map(({impactGroup,...cue})=>cue);
   return {
-    type:'state',tick:game.tick,status,ack,phase,round,elapsed,roundElapsed,remaining,
+    type:'state',tick:game.tick,status,...(seat===null ? {} : {ack}),phase,round,elapsed,roundElapsed,remaining,
     freezeRemaining,score,winner,reason,objective,
     drops:drops.map(({item,position,owner})=>({item,position,owner})),
-    players:players.map(p=>player(game,p,seat)),events,equipment:journal.equipment,
+    players:players.map(p=>player(game,p,seat,observedTeam)),events,equipment:journal.equipment,
   };
 }

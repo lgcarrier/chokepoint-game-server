@@ -1,0 +1,146 @@
+// Exact paths for the authenticated Frimas guest. Adding a file to dist or
+// public must never make it remotely readable by default. The gateway checks
+// the session, canonical path, query and resolved file before serving it.
+const files=new Set();
+const words=text=>text.trim().split(/\s+/);
+function allow(directory,names,extension='') {
+  for (const name of words(names)) files.add(directory+'/'+name+extension);
+}
+const scripts=(directory,names)=>allow(directory,names,'.js');
+
+allow('',`
+  chokepoint.html crossing.css crossing.js game-bridge.css game-bridge.js gameplay-format.js
+  gameplay-store.js map-language.js match-rules.js mods.js registry.json
+`);
+allow('/engine',`
+  audio.js defusal.js effects.js game.css gameplay.js identity.js interface.js match.js performance.js
+  physics.js player.js radar.js radio.js runtime.js shadows.js spectator.js start.js synthesis.js
+  world.js
+`);
+scripts('/engine/audio','banks emitters scene sound');
+scripts('/engine/bots','combat decisions defusal escort navigation policy rescue tactics');
+scripts('/engine/combat','arsenal equipment firearms flashbang inventory');
+scripts('/engine/practice','format');
+scripts('/engine/props',`
+  build catalog interior-catalog interior-dispatch interior-model-kit interior-modern
+  interior-traditional landscape-catalog landscape-models yard-catalog yard-models
+`);
+scripts('/engine/rules','buy config demolition simulation vip');
+scripts('/engine/simulation',`
+  clearance collision defusal equipment flashbang hearing hit-volumes human-movement prediction radio
+  round-bots round sounds
+`);
+scripts('/engine/sprites','actors atlas c4 carrier controller gear operator visitor');
+allow('/local','client.css client.js private.css private.js reconciliation.js view.js observer.js');
+
+// The standard boot imports mods.js and its shared kit definitions. Several
+// renderer modules reuse art helpers housed under other official maps.
+// Only Frontenac's scene is needed. No map package or community scene is served.
+scripts('/maps/community/v2',`
+  alloy alpine-sky arid-weather art canyon-terrain ceramic clay-weather connector desert-terrain
+  district-format district dune factory-terrain format freight harbor-apron harbor-format harbor-port kit
+  ladders landscape loft-rounds loft-terrain loft-weather mill mineral mission-terrain oasis-terrain
+  ochre overcast-sky presentation quay-terrain rail-weather robots routes rural-terrain rural-weather
+  sand sheltered studio terminal-weather terminal terrain weather
+`);
+
+scripts('/maps/official',`
+  basilique/basilique-architecture basilique/basilique-landscape nightshift/nightshift-atrium
+  nightshift/nightshift-offices nightshift/nightshift-operations nocturne/nocturne-houses
+  nocturne/nocturne-interiors nocturne/nocturne-ornaments nocturne/nocturne-surroundings
+  switchback/switchback-layout switchback/switchback-manor worlds
+`);
+scripts('/maps/official/frontenac',`
+  frontenac-art frontenac-chateau frontenac-details frontenac-environment frontenac-festival
+  frontenac-finishes frontenac-gameplay frontenac-interiors frontenac-landscape frontenac-layout
+  frontenac-level frontenac-round-map scene
+`);
+scripts('/maps/shared',`
+  basilique-art basilique-atelier basilique-environment basilique-finishes basilique-layout
+  basilique-ornaments basilique-winter chasm-art cloister-masonry desert-daylight industrial-materials
+  isotope-storm map-weather-effects marquee-exterior masonry-finishes nightshift-art nocturne-art
+  nocturne-materials switchback-landscape terracotta-materials village-detail-recipes
+  village-procedural-finishes
+`);
+scripts('/rendering',`
+  CombatEffects EnvironmentManager FoliageSystem ImpactSurfaces LightingManager PostProcessingManager
+  ProceduralMaterials QualityPresets ReflectionManager RenderPipeline RenderProfiles SMAA ShadowManager
+  ViewmodelLighting VintageFinish
+`);
+allow('/rendering/smaa','area.png search.png shaders.js');
+scripts('/vendor/three','three.core.min three.module.min');
+
+allow('/assets/launcher',`
+  backgrounds/frimas.webp vintage-maps/frontenac.jpg loading/frimas.webp loading/snow.webp
+  loading/c_squadron.webp loading/free_rifles-c4.webp
+`);
+allow('/assets/hud','symbols.svg');
+allow('/assets/hud/items',`
+  index.js interface.js interface.css buy_atlas.png buy_atlas_dim.png
+  killfeed_atlas.png killfeed_atlas@2x.png killfeed_atlas_hl.png killfeed_atlas@2x_hl.png
+  killfeed_atlas_outline.png killfeed_atlas@2x_outline.png
+  stats_atlas.png stats_atlas@2x.png stats_atlas_mono.png stats_atlas@2x_mono.png
+`);
+
+// These banks are loaded by the shared combat audio engine, including both
+// teams' radio clips in the guest's preferred language.
+allow('/assets/audio/footsteps','manifest.json');
+for (const surface of words('asphalt concrete dirt glass grate gravel ladder metal sand snow stone vent water water_deep wood')) {
+  allow('/assets/audio/footsteps/'+surface,'l1 l2 l3 l4 r1 r2 r3 r4','.wav');
+}
+allow('/assets/audio/handling','handling.json handling.wav');
+allow('/assets/audio/proving','arsenal.json impacts.json impacts.wav weapons.json weapons.wav');
+allow('/assets/audio/proving/arsenal',`
+  arden_57 arden_r90 arden_saw249 bauer_recon bauer_s9 kestrel_m4 kron_550_dmr kron_552 kron_p28
+  m10_micro moretti_auto12 moretti_twin_40 rh_308_auto rh_45_covert rh_sub5 rh_u45 sentinel_556 volk_9x19
+`,'.wav');
+for (const team of ['OPS','MRC','fr-CA/OPS','fr-CA/MRC']) {
+  allow('/assets/radio/'+team,`
+    affirmative coverme defused draw enemydown enemyspot fallback followme getinpos getout go grenade
+    holdpos hostagedown inposition lockload moveout mrcwin needbackup negative okaygo opswin planted
+    regroup report reportingin rescued roger sectorclear sticktog stormfront takepoint takingfire
+  `,'.wav');
+}
+
+// Equipment picked up later in the match streams on demand. Keep both the
+// first-person layers and the other operators' third-person animation sheets.
+const vintage='/assets/vintage/';
+const ops='gi_7 sonder_9 c_squadron navtac';
+const mercs='jackal_crew red_cell free_rifles cold_front';
+const operators=ops+' '+mercs;
+const pistols='arden_57 falcon_50 kron_p28 moretti_twin_40 rh_45_covert volk_9x19';
+const shortGuns='arden_r90 bauer_s9 m10_micro moretti_12g moretti_auto12 rh_sub5 rh_u45';
+const rifles='apex_338 arden_saw249 bauer_a77 bauer_recon kestrel_m4 kron_550_dmr kron_552 kz_47 rafale_556 rh_308_auto sentinel_556';
+const equipment='combat_knife frag_grenade smoke_grenade stun_grenade';
+const gear=[pistols,shortGuns,rifles,equipment,'c4'].join(' ');
+const held=gear+' defusal_kit unarmed kestrel_m4_suppressed rh_45_covert_suppressed';
+function atlas(directory,names) {
+  allow(vintage+directory,names,'.json');
+  allow(vintage+directory,names,'.webp');
+}
+allow('/assets/vintage','roster.json');
+allow(vintage+'ui',`
+  apex_338-scope.png rifle-scope.png portraits.png c4-overlay.json c4-overlay-glyphs.png c4-overlay-led.png
+`);
+// The native arm painter initializes cloth for the entire uniform palette.
+allow(vintage+'uniforms',operators+' vip','.png');
+allow(vintage+'weapons',gear+' defuse-c4','.webp');
+allow(vintage+'props',gear+' defusal_kit ballistic_vest vest_helmet nvg kestrel_m4-suppressed rh_45_covert-suppressed','.webp');
+atlas('c4-brick','world');
+atlas('locomotion',operators);
+atlas('roster','mr_whiskers');
+for (const skin of words(operators)) {
+  const layers=[skin,...words(held).map(item=>skin+'-'+item)].join(' ');
+  atlas('roster',layers);
+  atlas('locomotion/upper',layers);
+  atlas(skin,rifles);
+  atlas('equipment/'+skin,equipment+(words(ops).includes(skin) ? ' defuse-c4' : ' c4'));
+}
+for (const outfit of ['original','A','B','C','navtac','sonder_9','cold_front','red_cell']) {
+  atlas('pistols/'+outfit,pistols);
+  atlas('smg-shotguns/'+outfit,shortGuns);
+}
+
+export function isFrimasAsset(path) {
+  return files.has(path);
+}

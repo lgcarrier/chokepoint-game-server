@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0b1013">
+  <title>Private invitation · Chokepoint</title>
+  <script src="/entry.js"></script>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/entry.css">
+</head>
+<body>
+  <!-- The guest has no access to game art before admission. -->
+  <div class="skyline" aria-hidden="true">
+    <svg viewBox="0 18 720 480" preserveAspectRatio="xMaxYMin slice">
+      <defs>
+        <pattern id="windows" width="15" height="19" patternUnits="userSpaceOnUse">
+          <path fill="#112737" d="M1 0h6v11H1z"/>
+        </pattern>
+        <pattern id="snow" width="139" height="113" patternUnits="userSpaceOnUse">
+          <path stroke="#e2f8ff" d="M8 14h2m29 20h1m78 5h2M28 72h1m30 8h2m33-61h1m25 67h1m-41 13h2m-68 2h1m73-44h1"/>
+        </pattern>
+      </defs>
+      <circle cx="516" cy="158" r="80" fill="#dae8ed"/>
+      <path fill="#607b90" d="M164 284l90-76 38 8 52-55 34 30 21-8 35 44 77-40 59 38 58-49 26 6 66-49v286H164z"/>
+      <path fill="#415d72" d="M210 361l105-47 59-78 50 31 87-46 67 48 82-33 60-44v231H210z"/>
+      <g fill="#254152">
+        <path d="M369 286h50v-44h9v-19h8v19h35v-57h30v-56h52v47h74v-26h22v64h44v37h27v176H369z"/>
+        <path fill="url(#windows)" d="M420 250h40v80h-40zm54-56h135v136H474zm31-54h43v35h-43zm113 85h65v118h-65z"/>
+        <path fill="#ffd496" d="M526 152h6v11h-6zm-15 57h6v11h-6zm-30 19h6v11h-6zm15 0h6v11h-6zm-60 38h6v11h-6zm120-57h6v11h-6zm15 38h6v11h-6zm75-19h6v11h-6z"/>
+      </g>
+      <g fill="#162d3c" stroke="#a6c2d1" stroke-width="3" stroke-linejoin="bevel">
+        <path d="M413 243l18-24h32l16 24 M497 129l16-39h25l19 39 M554 176l21-27h59l15 27"/>
+        <path d="M464 185l16-26h83l18 26 M640 214l19-25h22l16 25"/>
+      </g>
+      <path fill="#172f40" d="M461 216v-35h-4l13-38 13 38h-4v35zm68-25v-28h-4l16-41 16 41h-5v28zm75 67v-80h-4l17-59 18 59h-5v80z"/>
+      <path fill="#d1e3ed" d="M457 180l13-37 2 8-8 27zm68-18 16-40 2 8-10 30zm75 15 17-58 2 9-11 46z"/>
+      <path stroke="#193140" stroke-width="2" d="M470 151v-20m57-40V64m14 74v-31m76 27V97"/>
+      <path fill="#ffbe59" d="M527 64l-25 1 10 4-9 6h24z"/>
+      <path fill="#132a39" d="M120 373l198-39 70-23h54l138-34 94-30 46 5v268H120z"/>
+      <path fill="#aac1d0" d="M310 335l93-27 39-1 52-15 111-21 66-28 49 3-75 14-38 15-113 22-57 19z"/>
+      <path fill="#0c1a24" d="M342 414v-46l20-21 21 22v-13l42-28 35 29v-20l24-21 26 21v24l31-52 31 52h23v-37h19v-32l22-26 26 26v40l58-30v218H342z"/>
+      <path fill="#7893a8" d="M340 366l22-22 13 16-13-9zm30-1 42-44h31l25 42-35-21-16-14zm82-24 21-27h23l17 24-28-13zm58 17 31-54 15 28-16-15zm100-66 26-29 30 28-30-19z"/>
+      <path fill="#ffca7f" d="M420 356h6v10h-6zm32 8h6v10h-6zm20-21h5v10h-5zm67-4h6v12h-6zm81-30h5v11h-5zm16 0h5v11h-5zm34 52h6v11h-6z"/>
+      <path fill="#0a1118" d="M0 417l178-54 253 38 88-21 41 15 79-41 81-15v181H0z"/>
+      <rect width="100%" height="100%" fill="url(#snow)" opacity=".65"/>
+    </svg>
+  </div>
+  <button type="button" id="language" lang="fr-CA">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></svg>
+    <span id="toggle">Français</span>
+  </button>
+  <main>
+    <div class="eyebrow">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="1"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
+      <span id="invitation">Private invitation</span>
+    </div>
+    <h1 aria-label="Chokepoint">
+      <svg viewBox="0 0 750 136" aria-hidden="true">
+        <text y="131" textLength="750" lengthAdjust="spacingAndGlyphs">CHOKE<tspan>POINT</tspan></text>
+      </svg>
+    </h1>
+    <p class="mission"><strong>Frimas</strong><span id="mission">Bomb defusal</span><span id="teams">5v5</span></p>
+    <h2 id="mode"></h2>
+    <p id="detail" role="status"></p>
+    <button type="button" id="join-match" aria-describedby="detail hint" disabled>
+      <span id="action">Join match</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg>
+    </button>
+    <p id="hint"></p>
+    <noscript>Enable JavaScript to join. Activez JavaScript pour jouer.</noscript>
+  </main>
+</body>
+</html>

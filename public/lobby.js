@@ -4,7 +4,10 @@ const toggle = document.getElementById('language');
 const create = document.getElementById('create-match');
 const hint = document.getElementById('invite-hint');
 
-if (['127.0.0.1','localhost','[::1]'].includes(location.hostname)) {
+if (document.querySelector('meta[name="chokepoint-invitations"]')) {
+  hint.textContent = 'Internet match · Send the single-use link to one friend. Keep this computer awake while you play.';
+  hint.dataset.fr = 'Partie en ligne · Envoyez le lien à un ami. Gardez votre ordinateur éveillé pendant la partie.';
+} else if (['127.0.0.1','localhost','[::1]'].includes(location.hostname)) {
   hint.textContent = 'Your single-use invite link will only work on this device.';
   hint.dataset.fr = 'Le lien à usage unique fonctionnera seulement sur cet appareil.';
 }

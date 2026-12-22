@@ -1,6 +1,8 @@
 // This module is served only by the local match host. It projects snapshots
 // into the game's neutral spectator roster. It never creates a local player,
 // ticks the rules, decides hits, or changes the authoritative input frame.
+import {createObserver} from './observer.js';
+
 const clamp = x => Math.max(0, Math.min(1, x));
 const lerp = (a, b, t) => a + (b - a) * t;
 const angle = (a, b, t) => a + Math.atan2(Math.sin(b-a), Math.cos(b-a)) * t;
@@ -31,31 +33,107 @@ function overlay(className) {
   return node;
 }
 
-function updateScope(game, levels) {
+// Sight motion is predicted for the owning player. Firing and equipment
+// changes always follow the match clock and the server's magazine.
+function createWeaponView(game,rules) {
+  const {scopeLevels,isSniper,requiresAimedScope,suppressorDuration,aimWeight,stepAim,aimFov,aimSensitivity}=rules;
+  const baseFov=game.camera.fov;
+  const motion={aim:0,lowering:false,silencerProgress:null,shotAge:Infinity};
+  let subject,weapon,linear=0,fov=baseFov,temporary;
   const scope = overlay('cp-scope');
-  const weapon = document.querySelector('.spectator-weapon');
-  // The spectator restores its base camera before each draw. Apply the native
-  // horizontal-to-vertical scope conversion just before projection.
-  game.render.addPrePass(() => {
-    const target = game.spectator.target;
-    const level = levels[target?.weapon]?.[target.scopeLevel - 1];
-    const sniper = level && levels[target.weapon].length > 1;
-    weapon.style.display = sniper ? 'none' : '';
-    scope.hidden = !level;
+  const canvas = document.querySelector('.spectator-weapon');
+
+  function reset() {
+    if (subject) delete subject.networkWeapon;
+    subject=weapon=temporary=undefined;
+    linear=motion.aim=0;
+    fov=baseFov;
+    motion.silencerProgress=null;
+  }
+
+  function intent(input,me,state,right,modePress) {
+    const id=me.weapon;
+    const stab=id==='combat_knife';
+    const scoped=isSniper(id);
+    const ads=right && !stab && !scoped;
+    input.secondary=right && (stab || scoped) ||
+      modePress && (!requiresAimedScope(id) || (ads && motion.aim>=.95));
+    if (typeof me.aiming==='boolean') {
+      input.ads=ads;
+      return;
+    }
+    // Rooms opened before ADS support reject unknown fields. On these
+    // hosts only, preview T locally until the authoritative magazine flips.
+    if (temporary && (input.interact || input.drop || input.grenade)) temporary=undefined;
+    const duration=suppressorDuration(id);
+    if (duration && modePress && !temporary && !me.reload && !(me.drawUntil>state.elapsed) &&
+        !input.interact && !input.grenade && !input.drop && ['live','planted'].includes(state.phase)) {
+      temporary={until:state.elapsed+duration, suppressed:!!me.ammo[id]?.silenced};
+    }
+  }
+
+  function update(actor,state,dt,now,localAim) {
+    if (!actor) { if (subject) reset(); return; }
+    if (subject!==actor || weapon!==actor.weapon) {
+      reset();
+      subject=actor;
+      weapon=actor.weapon;
+    }
+    const kit=actor.observation ?? actor;
+    const duration=suppressorDuration(weapon);
+    if (temporary && (temporary.suppressed!==!!actor.ammo[weapon]?.silenced ||
+        state.elapsed>=temporary.until+.25 || actor.reload || state.phase==='roundEnd')) temporary=undefined;
+    const until=kit.silencerUntil ?? temporary?.until;
+    motion.silencerProgress=duration && until ? clamp(1-(until-now)/duration) : null;
+    const held=localAim ?? kit.aiming;
+    const canAim=held && actor.alive && actor.ammo[weapon] && !isSniper(weapon) &&
+      !actor.reload && !(actor.drawUntil>state.elapsed) && motion.silencerProgress==null &&
+      state.objective.actor!==actor.id && state.phase!=='roundEnd';
+    const next=stepAim(linear,canAim,dt);
+    motion.lowering=next<linear;
+    linear=next;
+    motion.aim=aimWeight(linear);
+    motion.shotAge=actor.networkShot?.weapon===weapon ? Math.max(0,now-actor.networkShot.time) : Infinity;
+    actor.networkWeapon=motion;
+    const target=lerp(baseFov,aimFov,motion.aim);
+    const rate=motion.aim>.02 && motion.aim<.98 ? 30 : 7;
+    fov=lerp(target,fov,Math.exp(-rate*dt));
+    if (Math.abs(fov-target)<.01) fov=target;
+  }
+
+  // The native observer restores its base camera on each draw. Apply the
+  // same eased FOV as solo before projection, with optics taking precedence.
+  game.render.addPrePass(()=>{
+    const level=subject && scopeLevels[weapon]?.[subject.scopeLevel-1];
+    const sniper=level && isSniper(weapon);
+    canvas.style.display=sniper ? 'none' : '';
+    scope.hidden=!level;
+    const degrees=level ? 360/Math.PI*Math.atan(.75*Math.tan(level*Math.PI/360)) : fov;
+    if (game.render.post) game.render.post.ads=motion.aim;
+    if (game.camera.fov!==degrees) {
+      game.camera.fov=degrees;
+      game.camera.updateProjectionMatrix();
+    }
     if (!level) return;
-    game.camera.fov = 360 / Math.PI * Math.atan(.75 * Math.tan(level * Math.PI / 360));
-    game.camera.updateProjectionMatrix();
-    scope.dataset.kind = sniper ? 'sniper' : 'rifle';
-    scope.toggleAttribute('data-moretti_twin_40-apex_338', target.weapon === 'apex_338');
-    scope.toggleAttribute('data-painted-sniper', sniper && target.weapon !== 'apex_338');
+    scope.dataset.kind=sniper ? 'sniper' : 'rifle';
+    scope.toggleAttribute('data-moretti_twin_40-apex_338',weapon==='apex_338');
+    scope.toggleAttribute('data-painted-sniper',sniper && weapon!=='apex_338');
   });
+  return {reset,intent,update,
+    get aimed(){ return motion.aim>.65; },
+    get switching(){ return motion.silencerProgress!=null; },
+    get sensitivity(){
+      const level=subject && scopeLevels[weapon]?.[subject.scopeLevel-1];
+      return level ? level/90*1.2 : lerp(1,aimSensitivity,motion.aim);
+    },
+  };
 }
 
 // Reuse the native projectile integrator only to animate props in flight.
 // The server supplies actual bounces, explosions, damage and smoke lifetime.
 function createEffects(game, createGrenadeSimulation, exposure) {
   const vec = p => new game.THREE.Vector3(p.x, p.y, p.z);
-  const {moveProjectile} = createGrenadeSimulation({physics:game.physics});
+  const {moveProjectile,clouds:smokeVolumes,occludes} = createGrenadeSimulation({physics:game.physics});
   const props = new Map(), clouds = new Map();
   const smoke = overlay('cp-smoke-screen'), flash = overlay('cp-flash-screen');
   const flashes = exposure.envelope();
@@ -76,6 +154,7 @@ function createEffects(game, createGrenadeSimulation, exposure) {
     for (const id of props.keys()) remove(id);
     for (const id of clouds.keys()) game.events.emit('equipment:smokeEnd', {id});
     clouds.clear();
+    smokeVolumes.length=0;
     flashes.reset();
   }
 
@@ -124,6 +203,7 @@ function createEffects(game, createGrenadeSimulation, exposure) {
       p.prop.root.position.copy(p.position);
     }
     let density = 0;
+    smokeVolumes.length=0;
     for (const [id,c] of clouds) {
       const age = now - c.start, left = c.duration - age;
       if (left <= 0) {
@@ -139,6 +219,10 @@ function createEffects(game, createGrenadeSimulation, exposure) {
         game.fx.smoke(vent, {size:1.9,life:2.4,count:2,alpha:.47,rise:.42,vel:vel.multiplyScalar(2),color:0xbabbb6});
         c.next = now + .12;
       }
+      // Use the grenade simulation's sight test for the same smoke that
+      // the guest is seeing, including clouds restored after reconnect.
+      if (!c.center) c.center=vec(c.position).add(new game.THREE.Vector3(0,.85,0));
+      smokeVolumes.push({position:c.center,radius:c.radius,age});
       const radius = c.radius * clamp(age / 1.2);
       const {x,y,z} = game.camera.position;
       const distance = Math.hypot(c.position.x-x, c.position.y+.85-y, c.position.z-z);
@@ -149,20 +233,47 @@ function createEffects(game, createGrenadeSimulation, exposure) {
     const impairment = Math.max(0, (actor?.blindedUntil ?? 0) - now);
     screen(flash, Math.max(flashes.opacity(now), clamp(impairment/12)));
   }
-  return {reset, ingest, render};
+  return {reset, ingest, render, occludes};
 }
 
-export async function createView() {
+export async function createView(playing,config,menuOpen) {
   const game = await ready();
-  const {scopeLevels} = await import('/engine/combat/firearms.js');
+  const rules = await import('/engine/combat/firearms.js');
   const {createGrenadeSimulation} = await import('/engine/simulation/equipment.js');
   const {FlashbangExposure} = await import('/engine/simulation/flashbang.js');
   const effects = createEffects(game, createGrenadeSimulation, FlashbangExposure);
-  updateScope(game, scopeLevels);
-  const spectator = window.__spectator;
+  const weaponView=createWeaponView(game,rules);
+  const observer=createObserver(playing,game,window.__spectator);
   const state = game.matchRounds.state;
   const roster = new Map(state.players.map(p => [p.id, p]));
   let current, local, received, interval, fromTick, viewTick;
+  // The renderer marks every actor as a spectator target. Keep controller
+  // flags in a separate radar view so the native team sight rules still
+  // distinguish humans from bots without driving an offline player.
+  const {createTacticalRadar}=await import('/engine/radar.js');
+  const feedback=window.CZ.createSpectatorFeedback(playing,game.camera);
+  const match={state,config};
+  const radarPlayers=new Map(state.players.map(actor=>[actor.id,Object.create(actor)]));
+  const radarState=Object.create(state);
+  radarState.players=Array.from(radarPlayers.values());
+  const rounds={
+    state:radarState,
+    get human(){ return current?.status==='playing' && local?.alive ? radarPlayers.get(local.id) : null; },
+    get modalOpen(){ return menuOpen(); },
+    get canMove(){ return state.phase==='live' || state.phase==='planted'; },
+  };
+  const eye=actor=>actor.presentationEyeHeight;
+  function visible(observer,target,inView) {
+    // The raycaster compares the actual roster objects by identity.
+    const from=new game.THREE.Vector3().copy(observer.position);
+    from.y+=eye(observer);
+    return game.matchRounds.visiblePoint(roster.get(observer.id),roster.get(target.id),
+      point=>inView(point) && !effects.occludes(from,point));
+  }
+  const radar=createTacticalRadar(game,rounds,{
+    crates:game.level.crates, sites:game.level.layout.sites,
+  },visible,eye);
+  playing.querySelector('.match-navigation').prepend(radar.element);
   const tracks = [];
   state.events = [];
 
@@ -171,6 +282,9 @@ export async function createView() {
       snapshot.tick - current.tick > 15 || current.status !== snapshot.status;
     if (fresh) {
       effects.reset();
+      radar.reset();
+      feedback.reset();
+      weaponView.reset();
       game.matchRounds.radio.reset();
       state.events.length = 0;
     }
@@ -191,18 +305,32 @@ export async function createView() {
     tracks.length = 0;
     for (const player of snapshot.players) {
       const actor = roster.get(player.id);
+      radarPlayers.get(player.id).human=player.human;
       if (player.id!==seat && !fresh && player.alive && actor.alive) {
-        tracks.push({actor, from:actor.position, yaw:actor.yaw, pitch:actor.pitch, to:player});
+        // A midair tuck moves the feet instantly with the sprite. Interpolate
+        // the underlying jump and the observer's eye in world space separately.
+        const from=actor.position;
+        const eyeY=from.y+actor.presentationEyeHeight;
+        const tuck=actor.networkHuman && player.human && !actor.onGround && !player.onGround
+          ? (Number(player.crouching)-Number(actor.crouching))*window.CZ.movement.tuck : 0;
+        tracks.push({actor, from, tuck, eyeY, yaw:actor.yaw, pitch:actor.pitch, to:player});
       }
       // The game reserves its "human" flag for a native browser controller.
       // All FPV and world actors here must follow the spectator path.
-      const ammo = player.ammo ?? {[player.weapon]:{ammo:player.magazine ?? 0,reserve:0}};
-      Object.assign(actor, player, {human:false, ammo, pitch:player.pitch ?? 0});
+      if (fresh || actor.weapon!==player.weapon) actor.networkShot=undefined;
+      const ammo = player.ammo ?? player.observation?.ammo ?? {[player.weapon]:{ammo:player.magazine ?? 0,reserve:0}};
+      Object.assign(actor,player,{human:false,networkHuman:player.human,ammo,
+        observation:player.observation,pitch:player.pitch ?? 0});
     }
     local = roster.get(seat);
+    if (seat!==null && !local) throw Error('Missing assigned seat');
+    observer.sync(snapshot,local);
     if (document.hidden) state.events.length = 0;
     else {
       for (const event of snapshot.events) {
+        if (event.type==='shot' && roster.has(event.player)) {
+          roster.get(event.player).networkShot={weapon:event.weapon,time:event.time};
+        }
         const origin = event.origin && new game.THREE.Vector3().copy(event.origin);
         state.events.push({...event, origin});
       }
@@ -211,30 +339,35 @@ export async function createView() {
     for (const event of snapshot.equipment) effects.ingest(event, snapshot.elapsed);
   }
 
-  function render(dt, look, predicted) {
+  function render(dt, look, predicted, aimHeld) {
     if (!current || document.hidden) return;
     if (game.game.state === 'paused') game.game.resume();
     const progress = interval ? clamp((performance.now() - received) / (1000 * interval)) : 1;
     viewTick = lerp(fromTick,current.tick,progress);
-    for (const {actor,from,yaw,pitch,to} of tracks) {
+    for (const {actor,from,tuck,eyeY,yaw,pitch,to} of tracks) {
       const p = to.position;
-      actor.position = {x:lerp(from.x,p.x,progress), y:lerp(from.y,p.y,progress), z:lerp(from.z,p.z,progress)};
+      actor.position = {x:lerp(from.x,p.x,progress), y:lerp(from.y+tuck,p.y,progress), z:lerp(from.z,p.z,progress)};
+      if (to.human) actor.presentationEyeHeight=lerp(eyeY,p.y+to.presentationEyeHeight,progress)-actor.position.y;
       actor.yaw = angle(yaw,to.yaw,progress);
       actor.pitch = lerp(pitch,to.pitch ?? 0,progress);
     }
-    if (local.alive && predicted) Object.assign(local,predicted);
-    if (local.alive && look) {
+    if (local?.alive && predicted) Object.assign(local,predicted);
+    if (local?.alive && look) {
       local.yaw = look.yaw ?? local.yaw;
       local.pitch = look.pitch ?? local.pitch;
     }
-    if (game.spectator.side !== local.team) spectator.setSide(local.team);
-    if (game.spectator.mode !== 'fpv') spectator.setMode('fpv');
-    if (local.alive && game.spectator.target !== local) spectator.follow(local.id);
     const seconds = Math.max(.001, Math.min(.05, dt || 1/60));
+    const fpv=game.spectator.mode==='fpv' ? game.spectator.target : null;
+    const now=state.elapsed+progress*interval;
+    weaponView.update(fpv,state,dt,now,fpv===local ? aimHeld : undefined);
     game.matchQA.step(seconds);
     game.matchRounds.radio.update(seconds);
-    effects.render(state.elapsed, game.spectator.target);
+    effects.render(state.elapsed,fpv?.observation ?? fpv);
+    radar.update(seconds);
+    const aiming=current.status==='playing' && fpv && !weaponView.aimed && !fpv.scopeLevel &&
+      state.phase!=='roundEnd' && !menuOpen();
+    feedback.update(match,aiming ? fpv : null);
   }
 
-  return {apply,render,get viewTick() { return viewTick; }};
+  return {apply,render,radar,observer,weaponView,get viewTick() { return viewTick; }};
 }
