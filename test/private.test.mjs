@@ -1,3 +1,4 @@
+import {gameBuild,protocol} from '../src/game.mjs';
 import assert from 'node:assert/strict';
 import {on,once} from 'node:events';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -45,7 +46,7 @@ async function fixture(t,privateOptions) {
       }
     }
     await once(socket,'open',{signal:t.signal});
-    send(request);
+    send({protocol,build:gameBuild,...request});
     const hello=await read();
     return {hello,send,read,state:accept=>read('state',accept),closed,close() { socket.close(); return closed; }};
   }
@@ -310,3 +311,37 @@ test('one invited spectator can watch both sides without claiming a seat or issu
     for (const peer of [host,guest,next]) assert.equal((await peer.read('closed')).reason,'cancelled');
     await deny(resume(next.hello),'invalidToken');
   });
+
+// Network revision and game build are checked before room/seat mutation.
+test('stale clients cannot consume an invitation or rotate a valid seat',async t=>{
+  const {join,deny}=await fixture(t);
+  const owner=await join(create('coop'));
+  await deny({...claim(owner.hello),build:'old'},'versionMismatch');
+  await deny({...claim(owner.hello),protocol:protocol-1},'versionMismatch');
+  const peer=await join(claim(owner.hello));
+  await peer.close();
+  await deny({...resume(peer.hello),protocol:undefined},'versionMismatch');
+  const restored=await join(resume(peer.hello));
+  assert.equal(restored.hello.seat,peer.hello.seat);
+});
+
+test('limited visibility is locked for the room and never issues a viewer link',async t=>{
+  const {join,deny}=await fixture(t);
+  await deny({...create('coop'),fairPlay:true},'invalidJoin');
+  await deny({...create('versus'),fairPlay:'no'},'invalidJoin');
+  const owner=await join({...create('versus'),fairPlay:true});
+  assert.ok(!('spectator' in owner.hello));
+  owner.send({type:'inviteSpectator'});
+  assert.equal((await owner.read('error')).code,'forbidden');
+  const peer=await join(claim(owner.hello));
+  for (const client of [owner,peer]) {
+    const state=await client.state(p=>p.status==='playing');
+    assert.equal(state.fairPlay,true);
+    assert.equal(state.players.length,10);
+    assert.ok(state.players.some(p=>p.hidden && !p.position));
+    assert.ok(state.players.find(p=>p.id===client.hello.seat).movement);
+  }
+  await peer.close();
+  const restored=await join(resume(peer.hello));
+  assert.equal((await restored.state()).fairPlay,true);
+});

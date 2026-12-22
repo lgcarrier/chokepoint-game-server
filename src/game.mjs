@@ -2,14 +2,21 @@
 // AI or combat rules lives in this repository.
 import { resolve, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { realpath } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 
 const root = process.env.CHOKEPOINT_GAME_DIR || fileURLToPath(new URL('../../chokepoint-game',import.meta.url));
 export const dist = await realpath(resolve(root,'dist')).catch(cause=>{
   throw new Error('Run npm run build in '+root+' before starting the server.',{cause});
 });
+// Pin the actual static build at process start, alongside the simulation.
+const start=await readFile(join(dist,'engine/start.js'),'utf8');
+export const gameBuild=/window\.CPGameplayBuild\s*=\s*['"]([a-f0-9]{20})['"]/.exec(start)?.[1];
+if (!gameBuild) throw Error('Missing Chokepoint build ID. Rebuild the game before starting the server.');
+export const protocol=7;
 const simulation = pathToFileURL(join(dist,'engine/simulation/frimas.js'));
-export const {createFrimasSimulation,TICK_RATE,MAX_REWIND_TICKS} = await import(simulation);
+const engine=await import(simulation);
+if (engine.FRIMAS_PROTOCOL!==protocol) throw Error('Incompatible game build. Rebuild the matching chokepoint-game checkout.');
+export const {createFrimasSimulation,TICK_RATE,MAX_REWIND_TICKS}=engine;
 export const seed = 18;
 export const modes = new Map([
   ['coop', ['OPS-0','OPS-1']],

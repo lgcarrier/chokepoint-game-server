@@ -1,3 +1,4 @@
+import {gameBuild,protocol} from '../src/game.mjs';
 import assert from 'node:assert/strict';
 import { on, once } from 'node:events';
 import { request } from 'node:http';
@@ -33,7 +34,7 @@ async function fixture(t, mode) {
       }
     }
     await once(socket,'open',{signal});
-    send({type:'join',mode,token});
+    send({type:'join',mode,token,build:gameBuild,protocol});
     if (rejection) {
       assert.equal((await receive('error')).code,rejection);
       await closed;

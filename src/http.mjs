@@ -2,7 +2,7 @@ import { createReadStream } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dist, modes, seed } from './game.mjs';
+import { dist, modes, seed, gameBuild, protocol } from './game.mjs';
 
 const assets = fileURLToPath(new URL('../public',import.meta.url));
 const clientFiles = new Set(['/local/client.js','/local/client.css','/local/view.js','/local/observer.js','/local/reconciliation.js','/local/private.js','/local/private.css','/local/lobby.js','/local/lobby.css']);
@@ -36,7 +36,8 @@ export async function serve(req,res,{privateOnly=false,guestOrigin,remoteGuest=f
     if (create || join) {
       const access=create ? 'host' : join[1]==='watch' ? 'watch' : 'join';
       const location=matchURL(create?.[1] ?? join[2],access,join?.[3],url.searchParams.get('lang'));
-      return res.writeHead(302,{Location:location}).end();
+      const fair=create?.[1]==='versus' && url.searchParams.get('fair')==='1';
+      return res.writeHead(302,{Location:location+(fair?'&fair=1':'')}).end();
     }
     if (!privateOnly && modes.has(mode)) return res.writeHead(302,{Location:matchURL(mode)}).end();
     const lobby=path==='/' || path==='/private';
@@ -59,16 +60,17 @@ export async function serve(req,res,{privateOnly=false,guestOrigin,remoteGuest=f
     // Only the local host gets the public invitation origin. It comes
     // from the server configuration, never from a forwarded HTTP header.
     const internet=guestOrigin ? '<meta name="chokepoint-invitations" content="'+guestOrigin+'">' : '';
-    if (lobby && internet) {
+    const version='<meta name="chokepoint-network" content="'+protocol+'-'+gameBuild+'">';
+    if (lobby) {
       const html=await readFile(file,'utf8');
-      return res.end(html.replace('</head>',internet+'</head>'));
+      return res.end(html.replace('</head>',version+internet+'</head>'));
     }
     if (path==='/chokepoint.html' && modes.has(url.searchParams.get('localMatch'))) {
       const privateMatch=remoteGuest || ['host','join','play','watch'].includes(url.searchParams.get('private'));
       if (privateOnly && !privateMatch) return send(404);
       const page = await readFile(file,'utf8');
       const marker=privateMatch ? '<meta name="chokepoint-private" content="1"><link rel="stylesheet" href="/local/private.css">' : '';
-      const boot = internet+marker+'<link rel="stylesheet" href="/local/client.css">\n'+
+      const boot = version+internet+marker+'<link rel="stylesheet" href="/local/client.css">\n'+
         '<script type="module" src="/local/client.js"></script>\n';
       return res.end(page.replace('</head>',boot+'</head>'));
     }

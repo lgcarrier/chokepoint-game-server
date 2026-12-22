@@ -30,7 +30,10 @@ export function privateMatch({mode,root,notice,t,release,send}) {
   function request() {
     if (remoteGuest) return {type:'guest',room};
     if (token) return {type:'resume',room,token};
-    if (access==='host' && !room) return {type:'create',mode};
+    if (access==='host' && !room) {
+      const fair=mode==='versus' && url.searchParams.get('fair')==='1';
+      return fair ? {type:'create',mode,fairPlay:true} : {type:'create',mode};
+    }
     if ((access==='join' || access==='watch') && room && /^[\w-]{43}$/.test(ticket))
       return {type:watching?'watch':'join',room,invite:ticket};
   }

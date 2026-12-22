@@ -1,10 +1,13 @@
 // This entry point is injected only by the local match server. It owns the
 // controls before spectator.js registers its shortcuts in the capture phase.
 import { MATCH_ROUND_CONFIG } from '/engine/rules/config.js';
+import * as roundRules from '/engine/rules/simulation.js';
 import { privateMatch } from './private.js';
 import { createView } from './view.js';
 import { createReconciliation } from './reconciliation.js';
 
+const version=document.querySelector('meta[name="chokepoint-network"]')?.content;
+const protocol=7;
 const mode = new URLSearchParams(location.search).get('localMatch');
 const { t, itemName, putIcon, killFeed } = window.CPCombatUI;
 const root = document.createElement('section');
@@ -44,6 +47,11 @@ root.innerHTML = `
     <div class="cp-match-prompt" hidden><span></span><progress max="1"></progress></div>
     <div class="local-help" hidden></div>
     <span class="local-mouse"></span>
+    <output class="local-network" aria-live="off" hidden></output>
+    <section class="local-shop" role="dialog" aria-label="${t('Armory','Armurerie')}" hidden>
+      <header><strong></strong><button type="button">${t('Close','Fermer')} · P</button></header>
+      <div class="local-guns"></div>
+    </section>
   </div>`;
 
 document.body.append(root);
@@ -59,7 +67,7 @@ const locked = () => document.pointerLockElement === root;
 const session=privateMatch({mode,root,notice,t,release,send:packet=>{
   if (socket?.readyState===WebSocket.OPEN) socket.send(JSON.stringify(packet));
 }});
-const active = () => connection === 'playing' && me?.alive && !document.hidden && !session?.managing;
+const active = () => connection === 'playing' && shop.hidden && me?.alive && !document.hidden && !session?.managing;
 const viewer=()=>session?.role==='spectator';
 const flyingKeys=new Set(['KeyW','KeyA','KeyS','KeyD','KeyE','KeyQ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
 const grenades = ['frag_grenade','stun_grenade','smoke_grenade'];
@@ -79,6 +87,7 @@ const playerHelp=[
   ['G / H',t('Drop weapon / C4','Lâcher arme / C4')],
   ['1 / 2 / 3',t('Primary / Pistol / Knife','Principale / Pistolet / Couteau')],
   ['4 / 5 / 6',t('Hold frag / flash / smoke, release to throw','Tenir frag / flash / fumée, relâcher pour lancer')],
+  ['P / F2',t('Armory / Network stats','Armurerie / Réseau')],
   ['B / N',t('Auto-buy / Re-buy','Achat auto / Racheter')],
   ['7 / 8 / 9',t('Buy frag / flash / smoke','Acheter frag / flash / fumée')],
   ['0',t('Buy defusal kit','Acheter une trousse')], [', / .',t('Buy primary / pistol ammo','Acheter munitions / pistolet')],
@@ -119,9 +128,73 @@ Object.defineProperty(window, '__localMatch', {value:Object.freeze({
 function write(node, text) {
   if (node.textContent !== String(text)) node.textContent = text;
 }
+// Optional, local-only diagnostics. The server reports its own clock and
+// step costs. A frozen tab must never count as a sample of display speed.
+const meter=el('.local-network');
+let meterAt=0,frames=0,lastStateAt=0;
+function updateNetwork(now) {
+  if (meter.hidden || !state || document.hidden || connection!=='playing') return;
+  frames++;
+  if (now-meterAt<500) return;
+  const predicted=prediction.diagnostics();
+  const hz=state.serverHz, p99=state.stepP99Ms;
+  const fmt=(value,digits=0)=>Number.isFinite(value) ? value.toFixed(digits) : '–';
+  const gap=Math.max(0,now-lastStateAt);
+  const delay=Number.isFinite(state.latencyMs) ? ' · '+fmt(state.latencyMs)+' ms RTT' : '';
+  meter.classList.toggle('delayed',gap>250 || p99>1000/60 || (hz>0 && hz<55));
+  write(meter,fmt(frames*1000/(now-meterAt))+' FPS'+delay+
+    '\n'+t('Server','Serveur')+'  '+fmt(hz || null,1)+' Hz · '+fmt(p99 || null,2)+' ms p99'+
+    '\n'+t('Snapshot age','État reçu il y a')+'  '+fmt(gap)+' ms'+
+    (me?.alive ? '\n'+t('Pending','En attente')+'  '+predicted.pending+' · '+'Correction'+'  '+
+      fmt(predicted.correction*100,1)+' cm' : ''));
+  frames=0;
+  meterAt=now;
+}
+
+const shop=el('.local-shop');
+function closeShop() {
+  if (shop.hidden) return;
+  shop.hidden=true;
+  root.focus({preventScroll:true});
+}
+function toggleShop() {
+  if (!shop.hidden) return closeShop();
+  if (!active() || me.canBuy===undefined) return;
+  release();
+  if (locked()) document.exitPointerLock();
+  shop.hidden=false;
+  const title=shop.querySelector('strong'), list=shop.querySelector('.local-guns');
+  list.replaceChildren();
+  write(title,me.canBuy ? t('Armory','Armurerie')+'  ·  $'+me.money :
+    t('Return to spawn during buy time','Retournez au départ pendant la période d’achat'));
+  if (me.canBuy) {
+    for (const [id,offer] of Object.entries(MATCH_ROUND_CONFIG.items)) {
+      if (offer.purchasable===false || !['primary','secondary','armor','utility'].includes(offer.slot) ||
+          !['both',me.team].includes(offer.team) || ['ballistic_shield','flare','nvg'].includes(id)) continue;
+      const button=document.createElement('button'), name=document.createElement('span'), price=document.createElement('b');
+      button.type='button';
+      button.dataset.item=id;
+      name.textContent=itemName(id,true);
+      const owned=roundRules.atItemLimit(MATCH_ROUND_CONFIG,me,id);
+      const cost=roundRules.roundItemPrice(MATCH_ROUND_CONFIG,me,id);
+      button.disabled=owned || cost>me.money;
+      price.textContent=owned ? t('Owned','En main') : '$'+cost;
+      button.append(name,price);
+      button.onclick=()=>{
+        closeShop();
+        if (active() && me.canBuy) send({buy:id});
+      };
+      list.append(button);
+    }
+  }
+  (list.querySelector('button:enabled') ?? shop.querySelector('button')).focus({preventScroll:true});
+}
+shop.querySelector('button').onclick=closeShop;
+
 function announce(next, headline='', detail='') {
   connection = next;
   root.dataset.connection = next;
+  if (next!=='playing') closeShop();
   session?.announce(next);
   playing.hidden = next !== 'playing';
   notice.hidden = !playing.hidden;
@@ -197,6 +270,7 @@ function showHUD() {
   const replacement = state.players.filter(p=>p.human).length === 1;
   const grace = state.peerReserveMs>0 ? ' '+Math.ceil(state.peerReserveMs/1000)+' s' : '';
   write(el('.local-label span'),(me ? me.team+' · ' : '')+t('Round ','Manche ')+round +
+    (state.fairPlay ? t(' · Limited visibility',' · Visibilité limitée') : '')+
     (replacement ? t(' · Bot substitute',' · Robot remplaçant')+grace : ''));
   write(el('.match-team-score'),'OPS '+score.OPS);
   write(el('.match-team-score:last-child'),score.MRC+' MRC');
@@ -204,7 +278,8 @@ function showHUD() {
   el('.match-clock').classList.toggle('urgent',planted);
   const phaseLabel = phase === 'roundEnd' ? (state.winner === 'draw' ? t('Draw','Nulle') :
     state.winner+' · '+t('Round won','Manche gagnée')) : !me ? '' : !alive ? t('Eliminated','Éliminé') :
-    freeze ? t('Get ready · B to auto-buy','Préparez-vous · B pour achat auto') : '';
+    freeze ? (me.canBuy===undefined ? t('Get ready · B to auto-buy','Préparez-vous · B pour achat auto') :
+      t('P · Armory    B · Auto-buy','P · Armurerie    B · Achat auto')) : '';
   write(el('.cp-match-status'),phaseLabel);
   el('.cp-match-status').hidden = !phaseLabel;
   updateBoard();
@@ -309,6 +384,22 @@ function sample() {
 for (const name of ['keydown','keyup']) {
   window.addEventListener(name, event=>{
     const code = event.code;
+    if (connection==='playing' && !session?.managing && !event.metaKey && !event.altKey &&
+        (code==='F2' || (code==='KeyP' && me?.alive))) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (name==='keydown' && !event.repeat) {
+        if (code==='KeyP') toggleShop();
+        else {meter.hidden=!meter.hidden;frames=0;meterAt=performance.now();}
+      }
+      return;
+    }
+    if (!shop.hidden) {
+      if (code==='Escape') { event.preventDefault(); closeShop(); }
+      event.stopImmediatePropagation();
+      if (name==='keyup') keys.delete(code);
+      return;
+    }
     // Let the game's radar handle its own toggle, overview and drone keys.
     if (code==='AltLeft' || code==='AltRight') return;
     // Always release held controls, even when a modifier was pressed later.
@@ -391,7 +482,7 @@ document.addEventListener('mouseleave',()=>{
 });
 document.addEventListener('pointerlockerror',useMouseFallback);
 window.addEventListener('contextmenu',event=>event.preventDefault());
-window.addEventListener('blur',release);
+window.addEventListener('blur',()=>{closeShop();release();});
 document.addEventListener('pointerlockchange',()=>{
   if (!locked()) { if (me?.alive) release(); return; }
   if (!me?.alive) return document.exitPointerLock();
@@ -399,15 +490,21 @@ document.addEventListener('pointerlockchange',()=>{
   mouseFallback=false;
   root.classList.remove('free-aim');
 });
-document.addEventListener('visibilitychange',()=>{ if (document.hidden) release(); });
+document.addEventListener('visibilitychange',()=>{
+  frames=0; meterAt=performance.now();
+  if (document.hidden) {closeShop();release();}
+});
 
 function snapshot(packet) {
+  lastStateAt=performance.now();
   const wasAlive=!!me?.alive;
   const reset = !state || state.round !== packet.round || connection === 'reconnecting';
   state = packet;
   me = packet.players.find(p=>p.id===seat);
   if (viewer() ? seat!==null : !me) throw Error('Unexpected assigned seat');
+  if (!shop.hidden && me && !me.canBuy && shop.querySelector('[data-item]')) closeShop();
   if (reset || wasAlive!==!!me?.alive) {
+    closeShop();
     clearInput();
     help.hidden=true;
     if (reset) feed.clear();
@@ -449,9 +546,18 @@ function fail(message) {
   announce('error',t('Match unavailable','Partie indisponible'),message);
   socket?.close();
 }
+function mismatch() {
+  // Keep any reserved seat in sessionStorage so a reload can recover it.
+  announce('error',t('Game update required','Mise à jour requise'),
+    t('Reload this tab to use the host’s game version.','Rechargez cet onglet pour utiliser la version de l’hôte.'));
+  socket?.close();
+}
 function connect() {
+  if (version && version!==protocol+'-'+window.CPGameplayBuild) return mismatch();
   const request=session ? session.request() : {type:'join',mode,token};
   if (!request) return fail(t('Use your invitation link to join.','Utilisez votre lien d’invitation.'));
+  // Phase 6 listeners still serve unmarked HTML during a running match.
+  if (version) Object.assign(request,{protocol,build:window.CPGameplayBuild});
   const ws = new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/socket');
   socket = ws;
   ws.onopen = ()=>ws.send(JSON.stringify(request));
@@ -480,6 +586,7 @@ function connect() {
       } else if (packet.type === 'error') {
         // The server closes rejected handshakes. Let onclose schedule a
         // bounded retry while the previous transport is still alive.
+        if (packet.code==='versionMismatch') return mismatch();
         if (session && packet.code==='seatBusy') return;
         if (session && packet.code==='invalidToken' && session.retryInvite()) return;
         if (session && packet.code==='seatReserved') return session.updateLink({});
@@ -533,6 +640,7 @@ function frame(now) {
         (keys.has('ArrowDown')-keys.has('ArrowUp'))*1.2*dt);
     }
     pump();
+    updateNetwork(now);
     view.render(dt,me?.alive ? look : undefined,me?.alive ? prediction.sample(dt) : undefined,
       active() && keys.has('mouse2') && !keys.has('KeyE') &&
         !grenades.some((id,i)=>keys.has('Digit'+(4+i)) && me.grenades?.[id]));

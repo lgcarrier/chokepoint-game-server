@@ -12,6 +12,8 @@
     "test:internet": "node tools/internet.mjs",
     "start": "node src/server.mjs",
     "test": "node --test test/*.test.mjs",
+    "test:phase7": "node tools/phase7.mjs",
+    "test:soak": "node tools/soak.mjs",
     "test:aim": "node tools/aim.mjs",
     "test:stance": "node tools/stance.mjs",
     "test:hud": "node tools/hud.mjs",

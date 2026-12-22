@@ -22,7 +22,10 @@ function render() {
   toggle.querySelector('span').textContent = lang==='fr' ? 'English' : 'Français';
   for (const label of labels) label.node.textContent = label[lang];
   const mode = document.querySelector('input[name="mode"]:checked').value;
-  create.href = '/private/'+mode+'?lang='+lang;
+  const fair=document.getElementById('fair');
+  const supported=mode==='versus' && !!document.querySelector('meta[name="chokepoint-network"]');
+  fair.closest('label').hidden=!supported;
+  create.href = '/private/'+mode+'?lang='+lang+(supported && fair.checked ? '&fair=1' : '');
 }
 
 if (query==='fr' || query==='en') language.choose(query);

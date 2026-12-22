@@ -9,15 +9,16 @@ const only=(packet,...keys)=>Object.keys(packet).every(k=>k==='type'||keys.inclu
 
 // Public room identity, one-use guest invitation and per-seat reconnect
 // tokens are separate. This registry never exposes a list of running rooms.
-export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=600_000,maxRooms=4}={}) {
+export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=600_000,maxRooms=4,fairPlay=false}={}) {
   const rooms=new Map();
   for (const value of [inviteMs,reserveMs,waitingMs,maxRooms]) {
     if (!Number.isSafeInteger(value) || value<=0) throw RangeError('Invalid private room limit');
   }
 
-  function create(mode,client) {
+  function create(mode,client,requested) {
+    const filtered=mode==='versus' && (fairPlay || requested===true);
     const room=randomUUID();
-    const game=createRoom(mode,{reserveMs});
+    const game=createRoom(mode,{reserveMs,fairPlay:filtered});
     const waitingUntil=performance.now()+waitingMs;
     const peers=new Set();
     let secret,expires,closed=false,grant,owner,viewer;
@@ -122,7 +123,7 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
             Object.assign(packet,{room,role:host?'host':'guest',reserveMs});
             if (host) {
               owner=client;
-              packet.spectator=spectatorInfo();
+              if (!filtered) packet.spectator=spectatorInfo();
               Object.assign(packet,invite());
               if (grant && !grant.token) packet.loading=true;
             }
@@ -146,7 +147,7 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
           if (closed) return true;
           if (!hostCommands.has(packet.type)) return session.input(packet);
           if (!only(packet)) return false;
-          if (!host) client.send({type:'error',code:'forbidden'});
+          if (!host || filtered && (packet.type==='inviteSpectator' || packet.type==='revokeSpectator')) client.send({type:'error',code:'forbidden'});
           else if (packet.type==='cancel') close('cancelled');
           else if (packet.type==='revokeSpectator') resetViewer(false);
           else if (packet.type==='inviteSpectator' && game.status!=='ended') resetViewer(true);
@@ -237,9 +238,10 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
 
   function connect(client,packet) {
     if (packet.type==='create') {
-      if (!only(packet,'mode') || !modes.has(packet.mode)) return error('invalidJoin');
+      if (!only(packet,'mode','fairPlay') || !modes.has(packet.mode) ||
+          ('fairPlay' in packet && (typeof packet.fairPlay!=='boolean' || packet.mode!=='versus'))) return error('invalidJoin');
       if (rooms.size>=maxRooms) return error('capacity');
-      return create(packet.mode,client);
+      return create(packet.mode,client,packet.fairPlay);
     }
     const resume=packet.type==='resume', field=resume?'token':'invite';
     if ((!resume && packet.type!=='join' && packet.type!=='watch') || !only(packet,'room',field)) return error('invalidJoin');

@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {pathToFileURL} from 'node:url';
 import {WebSocket,WebSocketServer} from 'ws';
-import {modes} from './game.mjs';
+import {gameBuild,protocol,modes} from './game.mjs';
 import {guestServer,httpsOrigin} from './guest.mjs';
 import {serve} from './http.mjs';
 import {createRoom} from './room.mjs';
@@ -41,6 +41,10 @@ function connect(socket,rooms,privateRooms,privateOnly,guest) {
       if (!session.input(packet)) reject('invalidInput');
       return;
     }
+    // Validate before joining, rotating a token or redeeming a local invite.
+    if (packet.protocol!==protocol || packet.build!==gameBuild) return reject('versionMismatch',true);
+    delete packet.protocol;
+    delete packet.build;
     if (guest) {
       if (packet.type!=='guest' || packet.room!==guest.room || Object.keys(packet).length!==2)
         return reject('invalidJoin',true);
@@ -151,6 +155,7 @@ export async function startServer({port=8769,privateOptions,publicOrigin,guestOr
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const server=await startServer({port:Number(process.env.PORT || 8769),publicOrigin:process.env.CHOKEPOINT_PUBLIC_ORIGIN,
+    privateOptions:{fairPlay:process.env.CHOKEPOINT_FAIR_PLAY==='1'},
     guestOrigin:process.env.CHOKEPOINT_GUEST_ORIGIN,guestPort:Number(process.env.CHOKEPOINT_GUEST_PORT || 8770)});
   console.log('Frimas • Private matches    '+server.origin+'/');
   if (server.guestUrl) console.log('Forward the invite-only origin to '+server.guestUrl);

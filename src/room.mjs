@@ -48,7 +48,37 @@ function consume(seat,now,tick) {
   return next;
 }
 
-export function createRoom(mode,{reserveMs=30_000}={}) {
+// The rolling sample includes simulation, visibility checks, serialization
+// and synchronous sends. Report the completed window every half second.
+function createTiming() {
+  const size=TICK_RATE*2;
+  const costs=new Float64Array(size), ends=new Float64Array(size);
+  let count=0,start,serverHz=0,stepP99Ms=0;
+  return {
+    start(now) { start=now; },
+    finish(began) {
+      const now=performance.now();
+      const slot=count%size;
+      costs[slot]=now-began;
+      if (count>=size) start=ends[slot];
+      ends[slot]=now;
+      if (++count%(TICK_RATE/2)) return;
+      const n=Math.min(count,size);
+      const sorted=costs.slice(0,n).sort();
+      stepP99Ms=Math.round(sorted[Math.ceil(n*.99)-1]*100)/100;
+      serverHz=now>start ? Math.round(n*10000/(now-start))/10 : 0;
+    },
+    report(packet) {
+      packet.serverHz=serverHz;
+      packet.stepP99Ms=stepP99Ms;
+      return packet;
+    },
+  };
+}
+
+export function createRoom(mode,{reserveMs=30_000,fairPlay=false}={}) {
+  const restricted=mode==='versus' && fairPlay===true;
+  const timing=createTiming();
   const journal = createJournal();
   const humans = modes.get(mode);
   const game = createFrimasSimulation({seed,humans,maxRewindTicks:MAX_REWIND_TICKS,onEquipment:journal.onEquipment});
@@ -59,7 +89,7 @@ export function createRoom(mode,{reserveMs=30_000}={}) {
 
   function send(seat,events) {
     if (!seat.client) return;
-    const packet=snapshot(game,status,seat.id,seat.ack,events);
+    const packet=timing.report(snapshot(game,status,seat.id,seat.ack,events,restricted));
     const now=performance.now();
     packet.probe=seat.latency.probe(now);
     packet.latencyMs=seat.latency.estimate(now);
@@ -69,9 +99,10 @@ export function createRoom(mode,{reserveMs=30_000}={}) {
   // This subscriber is never a seat. It cannot submit input, trigger the
   // waiting -> playing transition, change a controller or keep a room alive.
   function observe(events) {
-    observer?.send(snapshot(game,status,null,undefined,events));
+    observer?.send(timing.report(snapshot(game,status,null,undefined,events)));
   }
   function watch(client) {
+    if (restricted) return {error:'forbidden'};
     if (observer || status==='ended') return {error:'seatBusy'};
     observer=client;
     client.send({type:'welcome',mode,seat:null,role:'spectator',hz:TICK_RATE});
@@ -102,10 +133,11 @@ export function createRoom(mode,{reserveMs=30_000}={}) {
     if (!seat || status==='ended') return {error:token!==undefined ? 'invalidToken' : 'full'};
     if (status==='playing') game.setController(seat.id,'human');
     Object.assign(seat,{client,token:randomUUID(),expires:Infinity,ack:0,latest:0,queue:[],held:null,latency:createLatency()});
-    client.send({type:'welcome',mode,seat:seat.id,token:seat.token,hz:TICK_RATE});
+    client.send({type:'welcome',mode,seat:seat.id,token:seat.token,hz:TICK_RATE,...(restricted && {fairPlay:true})});
     if (status==='waiting' && seats.every(s=>s.client)) {
       status='playing';
       deadline=now+tickMs;
+      timing.start(now);
       broadcast();
     } else {
       send(seat,journal.restore(game,TICK_RATE));
@@ -134,6 +166,7 @@ export function createRoom(mode,{reserveMs=30_000}={}) {
   function advance(now) {
     if (status!=='playing') return;
     for (let i=0; i<5 && now>=deadline; i++) {
+      const began=performance.now();
       const commands = {}, views = {};
       for (const s of seats) {
         if (!s.client) continue;
@@ -143,12 +176,10 @@ export function createRoom(mode,{reserveMs=30_000}={}) {
       }
       game.step(commands,views);
       deadline+=tickMs;
-      if (game.state.phase==='matchEnd') {
-        status='ended';
-        broadcast();
-        break;
-      }
-      if (game.tick%snapshotTicks===0) broadcast();
+      if (game.state.phase==='matchEnd') status='ended';
+      if (status==='ended' || game.tick%snapshotTicks===0) broadcast();
+      timing.finish(began);
+      if (status==='ended') break;
     }
   }
   function expired(now) {

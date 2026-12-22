@@ -1,3 +1,4 @@
+import {gameBuild,protocol} from '../src/game.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {request} from 'node:http';
@@ -46,7 +47,7 @@ test('only the configured origin can load a private page or open a private socke
     const ws=new WebSocket(socketUrl,{headers:{host},origin:publicOrigin});
     await once(ws,'open');
     const first=once(ws,'message');
-    ws.send(JSON.stringify({type,mode:'versus'}));
+    ws.send(JSON.stringify({type,mode:'versus',protocol,build:gameBuild}));
     const [raw]=await first;
     const message=JSON.parse(raw);
     assert.equal(message.type,type==='join'?'error':'welcome');

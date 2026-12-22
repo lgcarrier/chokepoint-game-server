@@ -1,3 +1,4 @@
+import {gameBuild,protocol} from '../src/game.mjs';
 import assert from 'node:assert/strict';
 import {once,on} from 'node:events';
 import {request} from 'node:http';
@@ -38,7 +39,7 @@ async function setup(t,privateOptions) {
       }
     }
     await once(socket,'open');
-    send(first);
+    send({protocol,build:gameBuild,...first});
     const hello=await read();
     return {hello,send,read,close:async()=>{socket.close();await once(socket,'close');}};
   }

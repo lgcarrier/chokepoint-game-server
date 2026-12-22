@@ -1,3 +1,33 @@
+#cp-local .sp-fpv {
+  background:radial-gradient(ellipse closest-side,transparent 55%,rgb(135 14 12 / calc(.48 * var(--damage,0))) 145%);
+}
+#cp-local .local-network {
+  position:absolute; bottom:4.5rem; left:50%; transform:translateX(-50%);
+  padding:.55rem .9rem; border-left:3px solid var(--team); background:var(--plate);
+  color:var(--cream); pointer-events:none; font:600 14px/1.45 var(--f-mono); white-space:pre;
+}
+#cp-local .local-network.delayed {border-color:var(--amber);color:var(--amber)}
+#cp-local .local-shop {
+  position:absolute; z-index:4; inset:50% auto auto 50%; transform:translate(-50%,-50%);
+  padding:1rem; max-height:86vh; overflow-y:auto; width:min(51rem,92vw);
+  color:var(--cream); background:rgb(11 14 16 / 96%); border-top:3px solid var(--team);
+  pointer-events:auto; box-shadow:0 12px 52px #0008;
+}
+#cp-local .local-shop header, #cp-local .local-shop button {
+  display:flex; justify-content:space-between; align-items:center; gap:.7rem;
+}
+#cp-local .local-shop header {font:800 1.4rem var(--f-label); margin-bottom:.7rem}
+#cp-local .local-guns {display:grid; grid-template-columns:repeat(auto-fit,minmax(219px,1fr)); gap:4px}
+#cp-local .local-shop button {
+  font:600 1rem var(--f-label); color:inherit; background:#24313a;
+  text-align:left; padding:.58rem .66rem; border:1px solid transparent; cursor:pointer;
+}
+#cp-local .local-shop button b {color:var(--amber)}
+#cp-local .local-shop button:disabled {opacity:.6; cursor:default}
+#cp-local .local-shop button:is(:hover,:focus-visible):enabled {border-color:var(--team); background:#31474e}
+#cp-local :is(.local-shop,.local-network)[hidden],
+#cp-local:has(.local-shop:not([hidden])) :is(.local-network,.local-mouse,.cp-match-status,.local-label,#private-menu) {display:none}
+
 /* Use the game’s match typography, atlas, score, health and ammo styling. */
 #cp-local {
   z-index: 11000;

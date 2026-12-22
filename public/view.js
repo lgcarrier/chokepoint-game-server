@@ -87,7 +87,7 @@ function createWeaponView(game,rules) {
     motion.silencerProgress=duration && until ? clamp(1-(until-now)/duration) : null;
     const held=localAim ?? kit.aiming;
     const canAim=held && actor.alive && actor.ammo[weapon] && !isSniper(weapon) &&
-      !actor.reload && !(actor.drawUntil>state.elapsed) && motion.silencerProgress==null &&
+      !actor.reload && !actor.networkEquipment && !(actor.drawUntil>state.elapsed) && motion.silencerProgress==null &&
       state.objective.actor!==actor.id && state.phase!=='roundEnd';
     const next=stepAim(linear,canAim,dt);
     motion.lowering=next<linear;
@@ -252,7 +252,7 @@ export async function createView(playing,config,menuOpen) {
   // distinguish humans from bots without driving an offline player.
   const {createTacticalRadar}=await import('/engine/radar.js');
   const feedback=window.CZ.createSpectatorFeedback(playing,game.camera);
-  const match={state,config};
+  const match={state,config,getPlayer:id=>roster.get(id)};
   const radarPlayers=new Map(state.players.map(actor=>[actor.id,Object.create(actor)]));
   const radarState=Object.create(state);
   radarState.players=Array.from(radarPlayers.values());
@@ -306,6 +306,13 @@ export async function createView(playing,config,menuOpen) {
     for (const player of snapshot.players) {
       const actor = roster.get(player.id);
       radarPlayers.get(player.id).human=player.human;
+      // Scoreboard-only rows have no usable pose. Discard the last render
+      // state so a reveal can never interpolate across the hidden interval.
+      if (player.hidden) {
+        Object.assign(actor,{team:player.team,human:false,networkHuman:false,alive:false,position:null,
+          observation:undefined,weapon:null,ammo:{},networkShot:undefined});
+        continue;
+      }
       if (player.id!==seat && !fresh && player.alive && actor.alive) {
         // A midair tuck moves the feet instantly with the sprite. Interpolate
         // the underlying jump and the observer's eye in world space separately.
@@ -318,16 +325,19 @@ export async function createView(playing,config,menuOpen) {
       // The game reserves its "human" flag for a native browser controller.
       // All FPV and world actors here must follow the spectator path.
       if (fresh || actor.weapon!==player.weapon) actor.networkShot=undefined;
-      const ammo = player.ammo ?? player.observation?.ammo ?? {[player.weapon]:{ammo:player.magazine ?? 0,reserve:0}};
+      const ammo = player.ammo ?? player.observation?.ammo ?? {[player.weapon]:{ammo:player.magazine ?? 0,reserve:0,silenced:!!player.silenced}};
       Object.assign(actor,player,{human:false,networkHuman:player.human,ammo,
         observation:player.observation,pitch:player.pitch ?? 0});
     }
     local = roster.get(seat);
     if (seat!==null && !local) throw Error('Missing assigned seat');
     observer.sync(snapshot,local);
+    game.matchRounds.snapshotCues?.(snapshot,fresh);
     if (document.hidden) state.events.length = 0;
     else {
       for (const event of snapshot.events) {
+        if (event.player && roster.has(event.player) && !roster.get(event.player).position) continue;
+        if (event.type==='damage' && event.player===seat) feedback.damage(match,event);
         if (event.type==='shot' && roster.has(event.player)) {
           roster.get(event.player).networkShot={weapon:event.weapon,time:event.time};
         }
@@ -364,9 +374,8 @@ export async function createView(playing,config,menuOpen) {
     game.matchRounds.radio.update(seconds);
     effects.render(state.elapsed,fpv?.observation ?? fpv);
     radar.update(seconds);
-    const aiming=current.status==='playing' && fpv && !weaponView.aimed && !fpv.scopeLevel &&
-      state.phase!=='roundEnd' && !menuOpen();
-    feedback.update(match,aiming ? fpv : null);
+    const focused=current.status==='playing' && fpv && state.phase!=='roundEnd' && !menuOpen();
+    feedback.update(match,focused ? fpv : null,!weaponView.aimed && !fpv?.scopeLevel);
   }
 
   return {apply,render,radar,observer,weaponView,get viewTick() { return viewTick; }};

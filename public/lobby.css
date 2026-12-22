@@ -80,6 +80,8 @@ label {
   background:#0a1014ac;
   transition:background-color .15s;
 }
+label[hidden] {display:none}
+#fair {border-radius:3px}
 label:first-of-type {border-block-start:1px solid #f0eadc44}
 label:hover {background-color:#252b2f}
 label:has(:checked) {background-color:#342a1ef5;box-shadow:inset 3px 0 var(--gold)}
