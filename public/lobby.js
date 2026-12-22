@@ -1,0 +1,36 @@
+const language = window.CZMapLanguage;
+const query = new URLSearchParams(location.search).get('lang');
+const toggle = document.getElementById('language');
+const create = document.getElementById('create-match');
+const hint = document.getElementById('invite-hint');
+
+if (['127.0.0.1','localhost','[::1]'].includes(location.hostname)) {
+  hint.textContent = 'Your single-use invite link will only work on this device.';
+  hint.dataset.fr = 'Le lien à usage unique fonctionnera seulement sur cet appareil.';
+}
+const labels = Array.from(document.querySelectorAll('[data-fr]'),
+  node=>({node,en:node.textContent,fr:node.dataset.fr}));
+
+function render() {
+  const lang = language.language;
+  document.documentElement.lang = lang==='fr' ? 'fr-CA' : 'en';
+  document.title = (lang==='fr' ? 'Partie privée' : 'Private match')+' · Chokepoint';
+  toggle.lang = lang==='fr' ? 'en' : 'fr-CA';
+  toggle.querySelector('span').textContent = lang==='fr' ? 'English' : 'Français';
+  for (const label of labels) label.node.textContent = label[lang];
+  const mode = document.querySelector('input[name="mode"]:checked').value;
+  create.href = '/private/'+mode+'?lang='+lang;
+}
+
+if (query==='fr' || query==='en') language.choose(query);
+toggle.addEventListener('click',()=>{
+  const lang = language.language==='fr' ? 'en' : 'fr';
+  language.choose(lang);
+  const url = new URL(location.href);
+  url.searchParams.set('lang',lang);
+  history.replaceState(null,'',url);
+});
+window.addEventListener('maplanguagechange',render);
+window.addEventListener('pageshow',render);
+document.querySelector('fieldset').addEventListener('change',render);
+render();

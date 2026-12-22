@@ -4,7 +4,6 @@ import { createLatency, shotTick, snapshotTicks } from './latency.mjs';
 import { createJournal, snapshot } from './snapshots.mjs';
 
 const tickMs = 1000/TICK_RATE;
-const reserveMs = 30_000;
 const inputLifetimeMs = 250;
 
 // Consume at most one new command per tick. A short queue preserves press /
@@ -49,7 +48,7 @@ function consume(seat,now,tick) {
   return next;
 }
 
-export function createRoom(mode) {
+export function createRoom(mode,{reserveMs=30_000}={}) {
   const journal = createJournal();
   const humans = modes.get(mode);
   const game = createFrimasSimulation({seed,humans,maxRewindTicks:MAX_REWIND_TICKS,onEquipment:journal.onEquipment});
@@ -72,11 +71,21 @@ export function createRoom(mode) {
     for (const seat of seats) send(seat,events);
   }
 
-  function join(client,token) {
+  // Only the admission layer selects a private slot. Resumes always look up
+  // the existing reservation, even across halftime and controller handoffs.
+  function available(seat,now) {
+    return !seat.client && (!seat.token || seat.expires<=now);
+  }
+  function reservation(index,now=performance.now()) {
+    const seat=seats[index];
+    if (seat.client) return null;
+    return available(seat,now) ? 0 : Math.ceil(seat.expires-now);
+  }
+  function join(client,token,slot) {
     const now = performance.now();
     const seat = token!==undefined ?
       seats.find(s=>!s.client && s.token===token && s.expires>now) :
-      seats.find(s=>!s.client && (!s.token || s.expires<=now));
+      seats.find((s,i)=>(slot===undefined || slot===i) && available(s,now));
     if (!seat || status==='ended') return {error:token!==undefined ? 'invalidToken' : 'full'};
     if (status==='playing') game.setController(seat.id,'human');
     Object.assign(seat,{client,token:randomUUID(),expires:Infinity,ack:0,latest:0,queue:[],held:null,latency:createLatency()});
@@ -132,5 +141,8 @@ export function createRoom(mode) {
   function expired(now) {
     return seats.every(s=>!s.client && (status==='ended' || !s.token || now>=s.expires));
   }
-  return {join,advance,expired};
+  function hasActiveToken(token) {
+    return seats.some(s=>s.client && s.token===token);
+  }
+  return {join,advance,expired,reservation,hasActiveToken,get status(){ return status; }};
 }

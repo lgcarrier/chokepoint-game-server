@@ -1,6 +1,7 @@
 // This entry point is injected only by the local match server. It owns the
 // controls before spectator.js registers its shortcuts in the capture phase.
 import { MATCH_ROUND_CONFIG } from '/engine/rules/config.js';
+import { privateMatch } from './private.js';
 import { createView } from './view.js';
 import { createReconciliation } from './reconciliation.js';
 
@@ -51,7 +52,10 @@ const look = {yaw:0,pitch:0};
 let view, prediction, socket, token, seat, state, me, seq = 0, retryAt = 0, connection = 'loading';
 let lastFrame = performance.now(), mouseFallback = false;
 const locked = () => document.pointerLockElement === root;
-const active = () => connection === 'playing' && me?.alive && !document.hidden;
+const session=privateMatch({mode,root,notice,t,release,send:packet=>{
+  if (socket?.readyState===WebSocket.OPEN) socket.send(JSON.stringify(packet));
+}});
+const active = () => connection === 'playing' && me?.alive && !document.hidden && !session?.managing;
 const grenades = ['frag_grenade','stun_grenade','smoke_grenade'];
 const buys = {
   KeyB:'autobuy', KeyN:'rebuy', Digit7:grenades[0], Digit8:grenades[1], Digit9:grenades[2],
@@ -80,6 +84,7 @@ for (const [keys,hint] of [
 
 // Read-only QA diagnostics. Never publish the reconnect credential or socket.
 Object.defineProperty(window, '__localMatch', {value:Object.freeze({
+  get room(){return session?.room;}, get role(){return session?.role;},
   get seat(){return seat;}, get tick(){return state?.tick;}, get ack(){return state?.ack;},
   get seq(){return seq;}, get status(){return state?.status;}, get connection(){return connection;},
   get state(){return structuredClone(state);},
@@ -92,6 +97,7 @@ function write(node, text) {
 function announce(next, headline='', detail='') {
   connection = next;
   root.dataset.connection = next;
+  session?.announce(next);
   playing.hidden = next !== 'playing';
   notice.hidden = !playing.hidden;
   if (notice.hidden) return;
@@ -99,7 +105,7 @@ function announce(next, headline='', detail='') {
   write(el('.local-notice strong'),headline);
   write(el('.local-notice span'),detail);
   const link = el('.local-notice a');
-  link.hidden = next !== 'waiting';
+  link.hidden = !!session || next !== 'waiting';
   if (!link.hidden) link.href = location.href;
 }
 function showHUD() {
@@ -112,8 +118,9 @@ function showHUD() {
   root.dataset.team = me.team;
   write(el('.local-label b'),seat);
   const replacement = state.players.filter(p=>p.human).length === 1;
+  const grace = state.peerReserveMs>0 ? ' '+Math.ceil(state.peerReserveMs/1000)+' s' : '';
   write(el('.local-label span'),me.team+' · '+t('Round ','Manche ')+round +
-    (replacement ? t(' · Bot substitute',' · Robot remplaçant') : ''));
+    (replacement ? t(' · Bot substitute',' · Robot remplaçant')+grace : ''));
   write(el('.match-team-score'),'OPS '+score.OPS);
   write(el('.match-team-score:last-child'),score.MRC+' MRC');
   write(el('.match-clock'),(planted ? 'C4 ' : '')+time);
@@ -212,7 +219,13 @@ for (const name of ['keydown','keyup']) {
     const code = event.code;
     // The underlying offline game must never process spectator hotkeys.
     event.stopImmediatePropagation();
-    if (!actions.has(code) || connection !== 'playing') return;
+    if (session?.role==='host' && connection==='playing' &&
+        (code==='KeyI' || (code==='Escape' && session.managing))) {
+      event.preventDefault();
+      if (name==='keydown' && !event.repeat) session.toggle();
+      return;
+    }
+    if (session?.managing || !actions.has(code) || connection !== 'playing') return;
     event.preventDefault();
     const pressed = name === 'keydown';
     if (pressed && !event.repeat) window.__G?.audio?.resume?.();
@@ -225,7 +238,7 @@ for (const name of ['keydown','keyup']) {
   },true);
 }
 window.addEventListener('mousedown',event=>{
-  if (!active()) return;
+  if (event.target.closest?.('#private-menu') || !active()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
   if (!locked()) {
@@ -266,10 +279,14 @@ function snapshot(packet) {
   if (reset || document.hidden) prediction.reset();
   if (!document.hidden) prediction.reconcile(packet,me);
   view.apply(packet,seat);
+  session?.state(packet);
   if (packet.status === 'waiting') {
-    announce('waiting',t('Waiting for player two','En attente du deuxième joueur'),
+    announce('waiting',session?.role==='host' ? t('Invite a friend','Invitez un ami') :
+      session ? t('Waiting for the host to reconnect','En attente de la reconnexion de l’hôte') :
+      t('Waiting for player two','En attente du deuxième joueur'),
       seat+' · '+(mode==='coop' ? t('Co-op','Coopération') : t('Versus','Duel'))+' · '+t('8 bots','8 robots'));
   } else if (packet.status === 'ended') {
+    session?.finish();
     announce('ended',t('Match complete','Partie terminée'),'OPS '+packet.score.OPS+'  /  '+packet.score.MRC+' MRC');
   } else {
     if (connection !== 'playing') announce('playing');
@@ -277,26 +294,45 @@ function snapshot(packet) {
   }
 }
 function fail(message) {
+  session?.finish();
   announce('error',t('Match unavailable','Partie indisponible'),message);
   socket?.close();
 }
 function connect() {
-  const ws = new WebSocket('ws://'+location.host+'/socket');
+  const request=session ? session.request() : {type:'join',mode,token};
+  if (!request) return fail(t('Use your invitation link to join.','Utilisez votre lien d’invitation.'));
+  const ws = new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/socket');
   socket = ws;
-  ws.onopen = ()=>ws.send(JSON.stringify({type:'join',mode,token}));
+  ws.onopen = ()=>ws.send(JSON.stringify(request));
   ws.onmessage = event=>{
     if (ws!==socket || ws.readyState!==WebSocket.OPEN) return;
     try {
       const packet = JSON.parse(event.data);
       if (packet.type === 'welcome') {
         seat = packet.seat;
-        token = packet.token;
+        if (session) session.welcome(packet);
+        else token = packet.token;
         seq = retryAt = 0;
+      } else if (session && packet.type==='invite') {
+        session.updateLink(packet);
+      } else if (session && packet.type==='closed') {
+        if (packet.reason==='ended' && connection==='ended') return;
+        session.finish();
+        announce('closed',packet.reason==='cancelled' ? t('Match cancelled','Partie annulée') :
+          t('Match expired','Partie expirée'));
       } else if (packet.type === 'state') {
         if (packet.probe) ws.send(JSON.stringify({type:'pong',id:packet.probe}));
         snapshot(packet);
       } else if (packet.type === 'error') {
+        // The server closes rejected handshakes. Let onclose schedule a
+        // bounded retry while the previous transport is still alive.
+        if (session && packet.code==='seatBusy') return;
+        if (session && packet.code==='invalidToken' && session.retryInvite()) return;
+        if (session && packet.code==='seatReserved') return session.updateLink({});
         const errors = {
+          invalidInvite:t('This invitation has expired or was already used. Ask the host for a new link.',
+            'Cette invitation a expiré ou a déjà servi. Demandez un nouveau lien à l’hôte.'),
+          capacity:t('All rooms are busy. Try again later.','Toutes les salles sont occupées. Réessayez plus tard.'),
           full:t('Both seats are occupied or reserved.', 'Les deux places sont occupées ou réservées.'),
           invalidToken:t('Seat reservation expired.', 'La réservation de votre place a expiré.'),
         };
@@ -308,13 +344,13 @@ function connect() {
     }
   };
   ws.onclose = ()=>{
-    if (['ended','error','closed'].includes(connection)) return;
+    if (ws!==socket || ['ended','error','closed'].includes(connection)) return;
     clearInput();
     prediction.reset();
     if (!retryAt) retryAt = performance.now()+29000;
     if (performance.now() >= retryAt) return fail(t('Connection lost','Connexion perdue'));
     announce('reconnecting',t('Reconnecting…','Reconnexion…'),seat || 'Frimas');
-    setTimeout(()=>{ if (connection === 'reconnecting') connect(); },650);
+    setTimeout(()=>{ if (ws===socket && connection === 'reconnecting') connect(); },650);
   };
 }
 // Decouple the input clock from the display refresh rate. The render pass
@@ -343,6 +379,8 @@ function frame(now) {
   }
   requestAnimationFrame(frame);
 }
+// game-bridge.js reloads a restored renderer on persisted pageshow.
+// Let the fresh page resume once. A second socket here could rotate its token.
 window.addEventListener('pagehide',()=>{
   connection = 'closed';
   socket?.close();

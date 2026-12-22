@@ -8,6 +8,8 @@
     "start": "node src/server.mjs",
     "test": "node --test test/*.test.mjs",
     "test:browser": "node tools/browser.mjs",
+    "test:private": "node tools/private.mjs",
+    "test:private:tls": "node tools/private-tls.mjs",
     "test:latency": "node tools/latency.mjs"
   },
   "dependencies": { "ws": "8.23.4" },

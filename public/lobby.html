@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101517">
+  <link rel="icon" href="data:,">
+  <title>Private match · Chokepoint</title>
+  <link rel="stylesheet" href="/local/lobby.css">
+  <script defer src="/map-language.js"></script>
+  <script defer src="/local/lobby.js"></script>
+</head>
+<body>
+  <div class="poster" aria-hidden="true">
+    <img src="/assets/launcher/backgrounds/frimas.webp" alt="" fetchpriority="high">
+  </div>
+
+  <button type="button" id="language" lang="fr-CA">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/></svg>
+    <span>Français</span>
+  </button>
+
+  <main>
+    <div class="eyebrow">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="1"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
+      <span data-fr="Partie privée">Private match</span>
+    </div>
+    <h1 aria-label="Chokepoint">
+      <svg viewBox="0 0 750 136" aria-hidden="true">
+        <text y="131" textLength="750" lengthAdjust="spacingAndGlyphs">CHOKE<tspan>POINT</tspan></text>
+      </svg>
+    </h1>
+    <p class="mission">
+      <strong>Frimas</strong>
+      <span data-fr="Désamorçage">Bomb defusal</span>
+      <span data-fr="5 contre 5">5v5</span>
+    </p>
+
+    <fieldset>
+      <legend data-fr="Équipes">Teams</legend>
+      <label for="coop">
+        <input id="coop" type="radio" name="mode" value="coop" checked>
+        <span>
+          <strong data-fr="En coopération">Co-op</strong>
+          <span data-fr="2 joueurs et 3 bots contre 5 bots">2 players and 3 bots against 5 bots</span>
+        </span>
+        <svg viewBox="0 0 32 24" aria-hidden="true"><path d="m3 12 6-6 6 6M9 6v15m8-9 6-6 6 6m-6-6v15"/></svg>
+      </label>
+      <label for="versus">
+        <input id="versus" type="radio" name="mode" value="versus">
+        <span>
+          <strong data-fr="Face à face">Versus</strong>
+          <span data-fr="1 joueur et 4 bots par équipe">1 player and 4 bots on each team</span>
+        </span>
+        <svg viewBox="0 0 32 24" aria-hidden="true"><path d="m3 12 6-6 6 6M9 6v15m8-9 6 6 6-6m-6 6V3"/></svg>
+      </label>
+    </fieldset>
+
+    <a id="create-match" href="/private/coop" aria-describedby="invite-hint">
+      <span data-fr="Créer une partie privée">Create private match</span>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg>
+    </a>
+    <p id="invite-hint" data-fr="Vous obtiendrez un lien à usage unique pour inviter un ami.">You’ll get a single-use link to invite a friend.</p>
+  </main>
+</body>
+</html>
