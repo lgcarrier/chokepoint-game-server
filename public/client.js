@@ -2,6 +2,7 @@
 // controls before spectator.js registers its shortcuts in the capture phase.
 import { MATCH_ROUND_CONFIG } from '/engine/rules/config.js';
 import { createView } from './view.js';
+import { createReconciliation } from './reconciliation.js';
 
 const mode = new URLSearchParams(location.search).get('localMatch');
 const { t, itemName, putIcon, killFeed } = window.CPCombatUI;
@@ -47,7 +48,7 @@ const notice = el('.local-notice'), playing = el('.local-playing');
 const feed = killFeed(el('.cp-match-corner'), player => player.id);
 const help = el('.local-help');
 const look = {yaw:0,pitch:0};
-let view, socket, token, seat, state, me, seq = 0, retryAt = 0, connection = 'loading';
+let view, prediction, socket, token, seat, state, me, seq = 0, retryAt = 0, connection = 'loading';
 let lastFrame = performance.now(), mouseFallback = false;
 const locked = () => document.pointerLockElement === root;
 const active = () => connection === 'playing' && me?.alive && !document.hidden;
@@ -82,6 +83,7 @@ Object.defineProperty(window, '__localMatch', {value:Object.freeze({
   get seat(){return seat;}, get tick(){return state?.tick;}, get ack(){return state?.ack;},
   get seq(){return seq;}, get status(){return state?.status;}, get connection(){return connection;},
   get state(){return structuredClone(state);},
+  get prediction(){return prediction?.diagnostics();},
 })});
 
 function write(node, text) {
@@ -162,12 +164,14 @@ function clearInput() {
 }
 function send(input) {
   if (connection === 'playing' && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 16384) {
-    socket.send(JSON.stringify({type:'input',seq:++seq,input}));
+    socket.send(JSON.stringify({type:'input',seq:++seq,input,viewTick:view.viewTick}));
+    prediction.predict(seq,input);
   }
 }
 function release() {
   clearInput();
   send({});
+  prediction?.reset();
 }
 function turn(dx,dy) {
   const angle = look.yaw-dx;
@@ -259,6 +263,8 @@ function snapshot(packet) {
     turn(0,0); // A bot may return an equivalent yaw outside the input range.
   }
   if (!me.alive) clearInput();
+  if (reset || document.hidden) prediction.reset();
+  if (!document.hidden) prediction.reconcile(packet,me);
   view.apply(packet,seat);
   if (packet.status === 'waiting') {
     announce('waiting',t('Waiting for player two','En attente du deuxième joueur'),
@@ -279,14 +285,17 @@ function connect() {
   socket = ws;
   ws.onopen = ()=>ws.send(JSON.stringify({type:'join',mode,token}));
   ws.onmessage = event=>{
+    if (ws!==socket || ws.readyState!==WebSocket.OPEN) return;
     try {
       const packet = JSON.parse(event.data);
       if (packet.type === 'welcome') {
         seat = packet.seat;
         token = packet.token;
         seq = retryAt = 0;
-      } else if (packet.type === 'state') snapshot(packet);
-      else if (packet.type === 'error') {
+      } else if (packet.type === 'state') {
+        if (packet.probe) ws.send(JSON.stringify({type:'pong',id:packet.probe}));
+        snapshot(packet);
+      } else if (packet.type === 'error') {
         const errors = {
           full:t('Both seats are occupied or reserved.', 'Les deux places sont occupées ou réservées.'),
           invalidToken:t('Seat reservation expired.', 'La réservation de votre place a expiré.'),
@@ -301,12 +310,26 @@ function connect() {
   ws.onclose = ()=>{
     if (['ended','error','closed'].includes(connection)) return;
     clearInput();
+    prediction.reset();
     if (!retryAt) retryAt = performance.now()+29000;
     if (performance.now() >= retryAt) return fail(t('Connection lost','Connexion perdue'));
     announce('reconnecting',t('Reconnecting…','Reconnexion…'),seat || 'Frimas');
     setTimeout(()=>{ if (connection === 'reconnecting') connect(); },650);
   };
 }
+// Decouple the input clock from the display refresh rate. The render pass
+// also pumps due commands so a timer delay cannot add a full frame of lag.
+const tickMs=1000/60;
+let nextSample=0;
+function pump() {
+  const now=performance.now();
+  if (!active() || now-nextSample>tickMs*5) nextSample=now;
+  while (now>=nextSample) {
+    nextSample+=tickMs;
+    sample();
+  }
+}
+
 function frame(now) {
   const dt = Math.max(0,Math.min(.1,(now-lastFrame)/1000));
   lastFrame = now;
@@ -315,7 +338,8 @@ function frame(now) {
       turn((keys.has('ArrowRight')-keys.has('ArrowLeft'))*2.4*dt,
         (keys.has('ArrowDown')-keys.has('ArrowUp'))*1.2*dt);
     }
-    view.render(dt,me.alive ? look : undefined);
+    pump();
+    view.render(dt,me.alive ? look : undefined,prediction.sample(dt));
   }
   requestAnimationFrame(frame);
 }
@@ -323,10 +347,13 @@ window.addEventListener('pagehide',()=>{
   connection = 'closed';
   socket?.close();
 });
-createView().then(result=>{
+createView().then(async result=>{
   view = result;
+  // Import after the game initializes the shared movement definitions.
+  const {createMovementPrediction}=await import('/engine/simulation/prediction.js');
+  prediction=createReconciliation(createMovementPrediction(window.__G.physics));
   announce('connecting',t('Connecting…','Connexion…'));
   connect();
-  setInterval(sample,1000/30);
+  setInterval(pump,8);
   requestAnimationFrame(frame);
 }).catch(error=>{ console.error(error); fail(error.message); });

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { createFrimasSimulation, TICK_RATE, modes, seed } from './game.mjs';
+import { createFrimasSimulation, TICK_RATE, MAX_REWIND_TICKS, modes, seed } from './game.mjs';
+import { createLatency, shotTick, snapshotTicks } from './latency.mjs';
 import { createJournal, snapshot } from './snapshots.mjs';
 
 const tickMs = 1000/TICK_RATE;
@@ -8,42 +9,63 @@ const inputLifetimeMs = 250;
 
 // Consume at most one new command per tick. A short queue preserves press /
 // release edges during bursts. Superseded movement never builds up indefinitely.
+function repeats(a,b) {
+  if (a.buy || a.drop || a.weapon || Object.keys(a).length!==Object.keys(b).length) return false;
+  return Object.keys(a).every(key=>a[key]===b[key]);
+}
+
 function receive(game,seat,packet) {
-  const {seq,input} = packet;
+  const {seq,input,viewTick} = packet;
+  if (viewTick!==undefined && (!Number.isFinite(viewTick) || viewTick<0 || viewTick>seat.lastSentTick)) return false;
   if (packet.type!=='input' || !Number.isSafeInteger(seq) || seq<1 ||
-      Object.keys(packet).some(k=>!['type','seq','input'].includes(k))) return false;
+      Object.keys(packet).some(k=>!['type','seq','input','viewTick'].includes(k))) return false;
   if (seq<=seat.latest) return true;
   try { game.validateInput(seat.id,input); }
   catch { return false; }
   seat.latest = seq;
-  if (seat.queue.length>=6) seat.queue.shift();
-  seat.queue.push({seq,input,until:performance.now()+inputLifetimeMs});
+  // A 60 Hz sender cannot drain a jitter backlog by itself. Coalesce only
+  // repeated holds, never a distinct press, release or inventory operation.
+  const queue=seat.queue;
+  if (queue.length>=2 && repeats(queue.at(-1).input,input)) queue.pop();
+  if (queue.length>=6) queue.shift();
+  seat.queue.push({seq,input,viewTick,until:performance.now()+inputLifetimeMs});
   return true;
 }
 
-function consume(seat,now) {
+function consume(seat,now,tick) {
   while (seat.queue.length && seat.queue[0].until<now) seat.queue.shift();
   const next = seat.queue.shift();
-  if (!next) return seat.held?.until>=now ? seat.held.input : {};
+  if (!next) {
+    if (!seat.held || seat.held.until<now) return {input:{}};
+    // Repeated automatic fire advances with the server, never reuses the
+    // same old target pose when a fresh command is missing.
+    const {input,viewTick,applied}=seat.held;
+    return {input,viewTick:viewTick===undefined ? undefined : viewTick+(tick-applied)};
+  }
   seat.ack = next.seq;
   // Only repeat continuous controls. Transactions must be explicit.
   const {buy,drop,weapon,...input} = next.input;
-  seat.held = {input,until:next.until};
-  return next.input;
+  seat.held = {input,until:next.until,viewTick:next.viewTick,applied:tick};
+  return next;
 }
 
 export function createRoom(mode) {
   const journal = createJournal();
   const humans = modes.get(mode);
-  const game = createFrimasSimulation({seed,humans,onEquipment:journal.onEquipment});
-  if (!game.validateInput || !game.eyeHeight) throw Error('Rebuild chokepoint-game with Phase 3 support');
+  const game = createFrimasSimulation({seed,humans,maxRewindTicks:MAX_REWIND_TICKS,onEquipment:journal.onEquipment});
+  if (!game.movementState || !MAX_REWIND_TICKS) throw Error('Rebuild chokepoint-game with Phase 4 support');
   const seats = humans.map(id=>({id}));
   let status='waiting', deadline;
   journal.drain(game);
 
   function send(seat,events) {
     if (!seat.client) return;
-    seat.client.send(snapshot(game,status,seat.id,seat.ack,events));
+    const packet=snapshot(game,status,seat.id,seat.ack,events);
+    const now=performance.now();
+    packet.probe=seat.latency.probe(now);
+    packet.latencyMs=seat.latency.estimate(now);
+    seat.lastSentTick=game.tick;
+    seat.client.send(packet);
   }
   function broadcast() {
     const events = journal.drain(game);
@@ -57,7 +79,7 @@ export function createRoom(mode) {
       seats.find(s=>!s.client && (!s.token || s.expires<=now));
     if (!seat || status==='ended') return {error:token!==undefined ? 'invalidToken' : 'full'};
     if (status==='playing') game.setController(seat.id,'human');
-    Object.assign(seat,{client,token:randomUUID(),expires:Infinity,ack:0,latest:0,queue:[],held:null});
+    Object.assign(seat,{client,token:randomUUID(),expires:Infinity,ack:0,latest:0,queue:[],held:null,latency:createLatency()});
     client.send({type:'welcome',mode,seat:seat.id,token:seat.token,hz:TICK_RATE});
     if (status==='waiting' && seats.every(s=>s.client)) {
       status='playing';
@@ -67,7 +89,13 @@ export function createRoom(mode) {
       send(seat,journal.restore(game,TICK_RATE));
     }
     return {
-      input:packet=>status!=='playing' || receive(game,seat,packet),
+      input(packet) {
+        if (packet.type==='pong') {
+          seat.latency.echo(packet.id,performance.now());
+          return true;
+        }
+        return status!=='playing' || receive(game,seat,packet);
+      },
       leave() {
         if (seat.client!==client) return;
         seat.client=null;
@@ -84,16 +112,21 @@ export function createRoom(mode) {
   function advance(now) {
     if (status!=='playing') return;
     for (let i=0; i<5 && now>=deadline; i++) {
-      const commands = {};
-      for (const s of seats) if (s.client) commands[s.id]=consume(s,now);
-      game.step(commands);
+      const commands = {}, views = {};
+      for (const s of seats) {
+        if (!s.client) continue;
+        const {input,viewTick}=consume(s,now,game.tick);
+        commands[s.id]=input;
+        views[s.id]=shotTick(game.tick,viewTick,s.latency.estimate(now));
+      }
+      game.step(commands,views);
       deadline+=tickMs;
       if (game.state.phase==='matchEnd') {
         status='ended';
         broadcast();
         break;
       }
-      if (game.tick%3===0) broadcast();
+      if (game.tick%snapshotTicks===0) broadcast();
     }
   }
   function expired(now) {

@@ -45,7 +45,7 @@ async function fixture(t, mode) {
     assert.ok(welcome.token);
     return {
       ...welcome,
-      input:(seq,input)=>send({type:'input',seq,input}),
+      input:(seq,input,viewTick)=>send({type:'input',seq,input,viewTick}),
       state:accepts=>receive('state',accepts),
       error:async code=>assert.equal((await receive('error')).code,code),
       close() { socket.close(); return closed; },
@@ -75,7 +75,9 @@ for (const mode of ['coop','versus']) {
       assert.equal(active.players.filter(p=>!p.human && p.team==='OPS').length,mode==='coop'?3:4);
       for (const p of active.players) {
         if (p.id!==a.seat) {
-          assert.ok(!('money' in p) && !('inventory' in p) && !('ammo' in p));
+          assert.ok(!('money' in p) && !('inventory' in p) && !('ammo' in p) && !('movement' in p));
+        } else {
+          assert.ok(p.movement && Number.isFinite(p.movement.vel.y));
         }
       }
       await join(undefined,'full');
@@ -90,6 +92,10 @@ for (const mode of ['coop','versus']) {
       // Reject state injection without advancing the acknowledgement or
       // stalling the other client. A stale input cannot override a newer one.
       a.input(2,{seat:b.seat,health:1234});
+      await a.error('invalidInput');
+      a.input(2,{fire:true},active.tick+10000);
+      await a.error('invalidInput');
+      a.input(2,{fire:true},-1);
       await a.error('invalidInput');
       b.input(2,{yaw:1});
       b.input(1,{yaw:-1});

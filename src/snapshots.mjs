@@ -8,7 +8,7 @@ function player(game,p,self) {
     presentationEyeHeight:game.eyeHeight(id),magazine:p.ammo[weapon]?.ammo};
   if (id !== self) return pose;
   const {health,armor,helmet,hasDefusalKit,inventory,ammo,money,grenades,blindedUntil,cpBlindRemaining} = p;
-  return {...pose,health,armor,helmet,hasDefusalKit,inventory,ammo,money,grenades,blindedUntil,cpBlindRemaining};
+  return {...pose,movement:game.movementState(id),health,armor,helmet,hasDefusalKit,inventory,ammo,money,grenades,blindedUntil,cpBlindRemaining};
 }
 
 export function createJournal() {

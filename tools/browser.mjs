@@ -27,10 +27,19 @@ async function open(mode,index) {
   }));
   // Disconnect the upstream leg, without altering any commands or exposing
   // client credentials. The page itself must perform the new handshake.
-  let upstream;
+  let disconnect;
   if (mode==='versus' && index===2 && process.argv.includes('--reconnect')) {
     await page.routeWebSocket('**/socket',route=>{
-      upstream=route.connectToServer();
+      const upstream=route.connectToServer();
+      let closing=false;
+      // Stop forwarding at the instant the simulated connection breaks.
+      // Otherwise the proxy tries to forward into a closing upstream socket
+      // before the browser receives its close frame.
+      route.onMessage(message=>{ if (!closing) upstream.send(message); });
+      disconnect=()=>{
+        closing=true;
+        return upstream.close({code:1000,reason:'Connection interruption test'});
+      };
     });
   }
   await page.goto(server.url+'/'+mode,{waitUntil:'domcontentloaded'});
@@ -62,8 +71,7 @@ async function open(mode,index) {
       visible:!document.hidden,errors:Object.keys(g.matchQA.errors)};
   });
   console.log(mode,seat,'connected');
-  return {page,states,equipment,seat,wait,screenshot,read,
-    disconnect:upstream && (()=>upstream.close({code:1000,reason:'Connection interruption test'}))};
+  return {page,states,equipment,seat,wait,screenshot,read,disconnect};
 }
 
 async function play(mode) {

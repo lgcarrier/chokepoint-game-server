@@ -162,7 +162,7 @@ export async function createView() {
   const spectator = window.__spectator;
   const state = game.matchRounds.state;
   const roster = new Map(state.players.map(p => [p.id, p]));
-  let current, local, received, interval;
+  let current, local, received, interval, fromTick, viewTick;
   const tracks = [];
   state.events = [];
 
@@ -175,6 +175,9 @@ export async function createView() {
       state.events.length = 0;
     }
     interval = fresh ? 0 : (snapshot.tick - current.tick) / 60;
+    // Describe the interpolated scene actually displayed at input time.
+    fromTick = fresh ? snapshot.tick : viewTick;
+    if (fresh) viewTick = snapshot.tick;
     received = performance.now();
     current = snapshot;
     for (const key of ['phase','round','elapsed','roundElapsed','remaining','freezeRemaining','score','winner','reason']) {
@@ -188,7 +191,7 @@ export async function createView() {
     tracks.length = 0;
     for (const player of snapshot.players) {
       const actor = roster.get(player.id);
-      if (!fresh && player.alive && actor.alive) {
+      if (player.id!==seat && !fresh && player.alive && actor.alive) {
         tracks.push({actor, from:actor.position, yaw:actor.yaw, pitch:actor.pitch, to:player});
       }
       // The game reserves its "human" flag for a native browser controller.
@@ -208,16 +211,18 @@ export async function createView() {
     for (const event of snapshot.equipment) effects.ingest(event, snapshot.elapsed);
   }
 
-  function render(dt, look) {
+  function render(dt, look, predicted) {
     if (!current || document.hidden) return;
     if (game.game.state === 'paused') game.game.resume();
     const progress = interval ? clamp((performance.now() - received) / (1000 * interval)) : 1;
+    viewTick = lerp(fromTick,current.tick,progress);
     for (const {actor,from,yaw,pitch,to} of tracks) {
       const p = to.position;
       actor.position = {x:lerp(from.x,p.x,progress), y:lerp(from.y,p.y,progress), z:lerp(from.z,p.z,progress)};
       actor.yaw = angle(yaw,to.yaw,progress);
       actor.pitch = lerp(pitch,to.pitch ?? 0,progress);
     }
+    if (local.alive && predicted) Object.assign(local,predicted);
     if (local.alive && look) {
       local.yaw = look.yaw ?? local.yaw;
       local.pitch = look.pitch ?? local.pitch;
@@ -231,5 +236,5 @@ export async function createView() {
     effects.render(state.elapsed, game.spectator.target);
   }
 
-  return {apply, render};
+  return {apply,render,get viewTick() { return viewTick; }};
 }

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { dist, modes, seed } from './game.mjs';
 
 const assets = fileURLToPath(new URL('../public',import.meta.url));
-const clientFiles = new Set(['/local/client.js','/local/client.css','/local/view.js']);
+const clientFiles = new Set(['/local/client.js','/local/client.css','/local/view.js','/local/reconciliation.js']);
 const types = {'.js':'text/javascript','.json':'application/json','.html':'text/html','.css':'text/css',
   '.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml',
   '.ogg':'audio/ogg','.wav':'audio/wav','.mp3':'audio/mpeg','.woff2':'font/woff2','.woff':'font/woff'};
