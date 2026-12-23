@@ -12,6 +12,9 @@ const protocol=7;
 const sites=!!createRoomUI;
 let roomUI,format,slot,customSeats;
 const nickname=id=>roomUI?.nickname(id);
+// Keep actor IDs stable for prediction. Players see the same one-based
+// seat label in the lobby, on the scoreboard and on the current side.
+const seatLabel=p=>format && p ? p.team+' '+(1+Number(p.id.slice(4))) : p?.id;
 if (sites) {
   const lang=new URLSearchParams(location.search).get('lang');
   if (lang==='fr'||lang==='en') window.CZMapLanguage?.choose(lang);
@@ -66,7 +69,7 @@ root.innerHTML = `
 document.body.append(root);
 const el = selector => root.querySelector(selector);
 const notice = el('.local-notice'), playing = el('.local-playing');
-const feed = killFeed(el('.cp-match-corner'), player => (player.human && nickname(player.id)) || player.id);
+const feed = killFeed(el('.cp-match-corner'), player => (player.human && nickname(player.id)) || seatLabel(player));
 const help = el('.local-help'), board = el('.cp-match-scoreboard');
 let boardKey, pointer, pinned=false, tabHeld=false;
 const look = {yaw:0,pitch:0};
@@ -159,11 +162,12 @@ function updateNetwork(now) {
     routeAt=now;
     const info=socket.diagnostics() ?? {route:'Host'};
     const stalled=now-lastStateAt>1200;
+    const alert=roomUI.sample(info,state,now-lastStateAt,now);
     const lag=Number.isFinite(info.rttMs) ? ' '+Math.round(info.rttMs)+' ms' : '';
-    write(routeLabel,stalled ? t('Waiting for update…','En attente de données…') : roomUI.pathText(info)+lag);
+    write(routeLabel,stalled ? t('Waiting for update…','En attente de données…') : roomUI.pathText(info)+lag+(alert?' · '+alert:''));
     const health=connectionHealth(info,now-lastStateAt);
-    routeLabel.classList.toggle('slow',health.slow);
-    routeLabel.dataset.signal=stalled ? 'waiting' : health.slow ? 'weak' : 'ok';
+    routeLabel.classList.toggle('slow',health.slow || !!alert);
+    routeLabel.dataset.signal=stalled ? 'waiting' : health.slow || alert ? 'weak' : 'ok';
   }
   if (meter.hidden || !state || document.hidden || connection!=='playing') return;
   frames++;
@@ -183,6 +187,8 @@ function updateNetwork(now) {
     '\n'+connectionHealth(info,gap).label+' · 30 s')+
     (Number.isFinite(info.inputMedianMs)?'\n'+t('Input ACK','Commandes confirmées')+
       '  '+fmt(info.inputMedianMs)+' / '+fmt(info.inputP95Ms)+' ms (p50 / p95)':'')+
+    (Number.isFinite(info.uploadBps)?'\n'+t('Upload','Envoi')+'  '+fmt(info.uploadBps*8/1e6,2)+' Mbit/s'+
+        (info.directReconnects?' · '+t('Direct returns','Retours en direct')+' '+info.directReconnects:''):'')+
     (info.relayUnavailable?'\n'+t('Relay unavailable · Stay connected','Relais indisponible · Gardez la connexion'):'') : '';
   meter.classList.toggle('delayed',gap>250 || rtt>180 || p99>1000/60 || (hz>0 && hz<55));
   write(meter,fmt(frames*1000/(now-meterAt))+' FPS'+(info ? ' · '+roomUI.pathText(info) : '')+delay+detail+
@@ -283,7 +289,7 @@ function updateBoard() {
       const label=player.human ? nickname(player.id) ||
         (player.id===seat ? t('You','Vous') : t('Player','Joueur')) : 'Bot';
       const name=add(row,'td',label);
-      add(name,'span',' · '+player.id,'local-seat');
+      add(name,'span',' · '+seatLabel(player),'local-seat');
       if (player.alive && player.id===carrier && team==='MRC') add(name,'span','C4','cp-score-c4');
       for (const stat of [player.kills,player.deaths,player.points]) add(row,'td',stat);
     }
@@ -312,11 +318,11 @@ function showHUD() {
   const time = Math.floor(seconds/60)+'∶'+String(seconds%60).padStart(2,'0');
   const alive=!!me?.alive;
   root.dataset.team = me?.team ?? 'both';
-  write(el('.local-label b'),seat ?? t('Spectator','Spectateur'));
+  write(el('.local-label b'),seatLabel(me) ?? seat ?? t('Spectator','Spectateur'));
   const replacements = format ? customSeats.filter(p=>p.reserveMs>0).length :
     Number(state.players.filter(p=>p.human).length===1);
   const grace = state.peerReserveMs>0 ? ' '+Math.ceil(state.peerReserveMs/1000)+' s' : '';
-  write(el('.local-label span'),(me ? me.team+' · ' : '')+t('Round ','Manche ')+round +
+  write(el('.local-label span'),(me && !format ? me.team+' · ' : '')+t('Round ','Manche ')+round +
     (state.fairPlay ? t(' · Limited visibility',' · Visibilité limitée') : '')+
     (replacements>1 ? ' · '+replacements+t(' bot substitutes',' robots remplaçants') :
       replacements ? t(' · Bot substitute',' · Robot remplaçant')+grace : ''));
@@ -639,6 +645,10 @@ function connect() {
         else token = packet.token;
         roomUI?.welcome(packet);
         seq = retryAt = 0;
+      } else if (roomUI && packet.type==='links') {
+        roomUI.links(packet);
+      } else if (roomUI && packet.type==='lobbyError') {
+        roomUI.seatError();
       } else if (roomUI && packet.type==='lobby') {
         if (packet.format) {
           format=packet.format;
@@ -679,7 +689,10 @@ function connect() {
         // bounded retry while the previous transport is still alive.
         if (packet.code==='versionMismatch') return mismatch();
         if (session && packet.code==='seatBusy') return;
-        if (session && packet.code==='invalidToken' && session.retryInvite()) return;
+        // A fresh invitation opened in the returning guest's original
+        // tab may outlive the old mailbox. Try the new link once.
+        if (session && (packet.code==='invalidToken' || (sites && packet.code==='hostGone')) &&
+            session.retryInvite()) return;
         if (session && packet.code==='seatReserved') {
           if (packet.slot===undefined) session.updateLink({});
           return;

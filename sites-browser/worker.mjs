@@ -1,9 +1,13 @@
 import {createPrivateRooms} from '../src/private.mjs';
 
+import {lobbyLinks} from './match-health.js';
+
 // One Worker per match. Channel IDs and roles belong to the trusted bridge.
 // Only the packet field of a message may originate from a remote peer.
 const rooms=createPrivateRooms({maxRooms:1,reserveMs:90_000,allowLobby:true});
 const peers=new Map();
+const lobbyPeers=new Set();
+let setup=false,lastLinks=-Infinity;
 const opening=new Map([['host','create'],['guest','join'],['spectator','watch']]);
 const reservations=new Map();
 const encoder=new TextEncoder();
@@ -24,6 +28,7 @@ function open(id,role,slot) {
   function close(notify=true) {
     if (!peers.delete(id)) return;
     clearTimeout(timeout);
+    lobbyPeers.delete(id);
     session?.leave();
     if (notify) notifyClosed(id);
   }
@@ -38,9 +43,18 @@ function open(id,role,slot) {
         if (packet.role!==role) throw Error('Unexpected admission role');
         reservations.set(binding,{room:packet.room,token:packet.token});
       }
-      // Match JSON-over-WebSocket semantics. Snapshots can include mutable
-      // Vector3 instances and optional fields with undefined values.
-      emit(id,JSON.parse(JSON.stringify(packet)));
+      if(packet.type==='lobby' && packet.format){
+        if(role==='host')setup=packet.stage==='setup' || packet.stage==='countdown';
+        else lobbyPeers.add(id);
+      }
+      // postMessage synchronously clones the entire presentation snapshot.
+      // Leave wire normalization to the transport, avoiding a second JSON
+      // encode/decode per player on the simulation clock.
+      try{emit(id,packet)}
+      catch(error){
+        if(error.name!=='DataCloneError')throw error;
+        emit(id,JSON.parse(JSON.stringify(packet)));
+      }
     },
   };
   function message(raw) {
@@ -54,6 +68,16 @@ function open(id,role,slot) {
       packet=JSON.parse(wire);
     } catch { return reject('invalidInput'); }
     if (session) {
+      // A custom host can advertise anonymous pre-match link measurements.
+      // Never accept guest measurements for other players or relay raw data.
+      if(role==='host' && packet.type==='links'){
+        if(setup && now()-lastLinks>=1200){
+          lastLinks=now();
+          const links=lobbyLinks(packet.links);
+          for(const target of lobbyPeers)emit(target,{type:'links',links});
+        }
+        return;
+      }
       if (!session.input(packet)) reject('invalidInput',false);
       return;
     }

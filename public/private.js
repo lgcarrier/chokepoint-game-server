@@ -102,7 +102,11 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
   panel.hidden=true;
   panel.innerHTML=`
     <section id="private-invite" hidden>
-      <label id="slot-picker" hidden>${t('Open seat','Place libre')}<select id="invite-slot"></select></label>
+      <div id="slot-picker" hidden>
+        <label for="invite-slot">${t('Open seat','Place libre')}</label>
+        <button type="button" id="next-invite" hidden>${t('Next seat','Place suivante')}</button>
+        <select id="invite-slot"></select>
+      </div>
       <div class="invitation-row">
         <input id="invite-link" readonly spellcheck="false" aria-label="${t('Single-use invitation','Invitation à usage unique')}">
         <button id="copy-invite" type="button">${t('Copy link','Copier le lien')}</button>
@@ -155,6 +159,31 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
   notice.append(back);
   const picker=byId('invite-slot');
   picker.onchange=selectPlayer;
+  const nextInvite=byId('next-invite');
+  function copied(num){
+    const ticket=tickets.get(num);
+    return ticket?.copied && performance.now()<ticket.until;
+  }
+  function updatePicker(){
+    if(!format || role!=='host')return;
+    for(const option of picker.options){
+      const label=option.dataset.seat+(copied(Number(option.value))?t(' · Link copied',' · Lien copié'):'');
+      if(option.text!==label)option.text=label;
+    }
+    nextInvite.hidden=picker.length<2;
+  }
+  nextInvite.onclick=()=>{
+    // Prefer an uncopied link without changing the selection on copy.
+    for(let offset=1;offset<picker.length;offset++){
+      const index=(picker.selectedIndex+offset)%picker.length;
+      if(!copied(Number(picker.options[index].value))){
+        picker.selectedIndex=index;
+        return selectPlayer();
+      }
+    }
+    picker.selectedIndex=(picker.selectedIndex+1)%picker.length;
+    selectPlayer();
+  };
   const copyLabel=t('Copy link','Copier le lien');
   function copyControl(button,input) {
     let timer;
@@ -166,10 +195,18 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
     button.onclick=async()=>{
       if (!input.value) return;
       reset();
+      const text=input.value;
+      const ticket=format && input===field ? tickets.get(Number(picker.value)) : null;
       try {
-        await navigator.clipboard.writeText(input.value);
+        await navigator.clipboard.writeText(text);
+        if(ticket){
+          ticket.copied=true;
+          updatePicker();
+        }
+        if(input.value!==text)return;
         button.textContent=t('Copied','Lien copié');
       } catch {
+        if(input.value!==text)return;
         input.focus();
         input.select();
         button.textContent=t('Copy manually','Copie manuelle');
@@ -244,6 +281,7 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
   function newInvite(item) {
     if(!format || role!=='host' || !players.some(p=>p.slot===item.slot && !p.connected && !p.reserveMs))return;
     remember(item);
+    updatePicker();
     if(Number(picker.value)===item.slot)selectPlayer();
   }
   function selectPlayer(){
@@ -253,18 +291,24 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
   }
   function roster(packet){
     if(!format || role!=='host')return;
-    players=packet.players;
+    // When a player takes an open seat, that channel's old secret no
+    // longer represents the displayed team. Clear it before the new offer.
     const previous=picker.value;
+    const moved=new Set(packet.players.filter(p=>players.some(q=>q.slot===p.slot && q.seat!==p.seat)).map(p=>p.slot));
+    players=packet.players;
     const open=players.filter(p=>p.slot && !p.connected && !p.reserveMs);
-    for(const p of players)if(p.connected || p.reserveMs)tickets.delete(p.slot);
+    for(const p of players)if(p.connected || p.reserveMs || moved.has(p.slot))tickets.delete(p.slot);
     picker.replaceChildren(...open.map(p=>{
       const label=p.team+' · '+t('Seat ','Place ')+(1+Number(p.seat.slice(4)));
-      return new Option(label,String(p.slot));
+      const option=new Option(label,String(p.slot));
+      option.dataset.seat=label;
+      return option;
     }));
     if(open.some(p=>String(p.slot)===previous))picker.value=previous;
     byId('slot-picker').hidden=false;
+    updatePicker();
     invite.hidden=!open.length;
-    if(picker.value!==previous || !field.value)selectPlayer();
+    if(picker.value!==previous || moved.has(Number(previous)) || !field.value)selectPlayer();
     controls();
   }
   byId('renew-invite').onclick=()=>{
@@ -297,6 +341,7 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
     if (field.value && performance.now()>=expiry) return updateLink({});
     if (panel.hidden) return;
     watchLabel();
+    updatePicker();
     const left=Math.ceil((expiry-performance.now())/1000);
     const time=countdown(left);
     copy.disabled=!field.value;

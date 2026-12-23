@@ -87,3 +87,34 @@ export class InputClock {
     return {inputMedianMs:percentile(.5),inputP95Ms:percentile(.95)};
   }
 }
+
+// Count outbound application bytes only. The fixed window measures demand
+// on the host even if no measurements were requested for several seconds.
+export class UploadWindow {
+  entries=[];
+  total=0;
+  record(now,bytes) {
+    if (!Number.isFinite(bytes) || bytes<=0) return;
+    this.prune(now);
+    this.entries.push([now,bytes]);
+    this.total+=bytes;
+  }
+  prune(now) {
+    while(this.entries.length && this.entries[0][0]<=now-2000)
+      this.total-=this.entries.shift()[1];
+  }
+  read(now) {
+    this.prune(now);
+    return Math.round(this.total/2);
+  }
+}
+
+export function linkHealth(link) {
+  if (link.lastSeenMs>1500) return 'stalled';
+  if (!Number.isFinite(link.rttMs)) return 'checking';
+  const direct=link.peerRoute==='Direct';
+  const trials=direct ? link.probes : link.recentRequests;
+  const failed=direct ? link.missedProbes : link.recentFailures;
+  if(link.rttMs>180 || link.jitterMs>70 || (trials>=5 && failed/trials>.05)) return 'weak';
+  return 'good';
+}

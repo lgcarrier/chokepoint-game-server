@@ -147,7 +147,7 @@ function customRoster(hostTeam,sizes) {
   return ids;
 }
 
-export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000,fairPlay=false}={}) {
+export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000,fairPlay=false,onOpenSlot}={}) {
   const restricted=mode==='versus' && fairPlay===true;
   const format=lobby?.format;
   if (format!==undefined && (mode!=='versus' || !validFormat(format))) throw RangeError('Invalid match format');
@@ -162,6 +162,7 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
   }
   let status='waiting', deadline, observer;
   let match=1, startsAt, seconds=0;
+  let revision=0;
   let timing,journal,game,alternate;
   resetSimulation(true);
 
@@ -199,7 +200,7 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
       team:playing ? game.state.players.find(p=>p.id===s.id).team : s.id.slice(0,3),
       connected:!!s.client,reserveMs:reservation(s.index),...(format && {slot:s.index}),
     }));
-    return {type:'lobby',stage,match,seconds,players,...(format && {format}),
+    return {type:'lobby',stage,match,seconds,players,...(format && {format,revision}),
       ...(status==='ended' && {score:game.state.score})};
   }
   function cancelCountdown() {
@@ -207,7 +208,65 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
     startsAt=undefined;
     seconds=0;
   }
+  function forget(seat) {
+    revision++;
+    seat.token=undefined;
+    seat.expires=0;
+    seat.name='';
+    seat.ready=false;
+  }
+  function assignSeat(sender,packet) {
+    if (!format) return false;
+    const valid=slot=>Number.isInteger(slot) && slot>=0 && slot<seats.length;
+    const host=sender.index===0;
+    const stamped=Object.hasOwn(packet,'revision');
+    if(stamped && (!Number.isSafeInteger(packet.revision) || packet.revision<0))return false;
+    // Another guest may have joined, moved or reconnected between the
+    // displayed roster and this request. Keep the sender in the match.
+    function unavailable() {
+      sender.client.send({type:'lobbyError',code:'unavailable'});
+      return true;
+    }
+    if ('release' in packet) {
+      if (Object.keys(packet).length!==(stamped?3:2) || !valid(packet.release) || packet.release===0) return false;
+      const target=seats[packet.release];
+      if (!host || !reservation(target.index) || (stamped && packet.revision!==revision)) return unavailable();
+      // leave() already installed a bot during play. Revoke only the old
+      // return credential, without touching the actor's health or gear.
+      forget(target);
+      if (status!=='playing') cancelCountdown();
+      notify(lobbyState());
+      onOpenSlot?.(target.index);
+      return true;
+    }
+    const {move,to}=packet;
+    if (Object.keys(packet).length!==(stamped?4:3) || !valid(move) || !valid(to) || move===to) return false;
+    const source=seats[move], target=seats[to];
+    // A host moving someone into a vacancy must not accidentally swap
+    // with a newly joined player if the displayed roster has changed.
+    if ((stamped && packet.revision!==revision) ||
+        status!=='waiting' || !source.client || reservation(to)>0 ||
+        (!host && (source!==sender || target.client || to===0))) return unavailable();
+
+    // Keep authority, nickname, invitation channel, and resume token bound
+    // to the same slot. Only the actors assigned to the slots trade places.
+    cancelCountdown();
+    [source.id,target.id]=[target.id,source.id];
+    if(target.client)revision++; // An open target is advanced by forget().
+    resetControls(source);
+    resetControls(target);
+    if (!target.client) {
+      forget(target);
+      game.setController(target.id,'bot');
+      game.setController(source.id,'human');
+    }
+    notify(lobbyState());
+    broadcast();
+    if (!target.client) onOpenSlot?.(target.index);
+    return true;
+  }
   function configure(seat,packet) {
+    if ('move' in packet || 'to' in packet || 'release' in packet) return assignSeat(seat,packet);
     if (!lobby || Object.keys(packet).length<2 ||
         Object.keys(packet).some(k=>!['type','name','team','ready'].includes(k)) ||
         ('name' in packet && typeof packet.name!=='string') ||
@@ -324,6 +383,7 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
     }
     resetControls(seat);
     if (!token && seat.index!==0) seat.name='';
+    revision++;
     Object.assign(seat,{client,token:randomUUID(),expires:Infinity,ready:false});
     client.send({type:'welcome',mode,seat:seat.id,...(lobby && {role:seat.role}),token:seat.token,hz:TICK_RATE,
       ...(format && {format,slot:seat.index}),...(restricted && {fairPlay:true})});
@@ -346,6 +406,7 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
       },
       leave() {
         if (seat.client!==client) return;
+        revision++;
         seat.client=null;
         seat.queue=[];
         seat.held=null;
@@ -368,8 +429,7 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
       let released=false;
       for (const seat of seats) {
         if (seat.token && available(seat,now)) {
-          seat.token=undefined;
-          seat.name='';
+          forget(seat);
           released=true;
         }
       }

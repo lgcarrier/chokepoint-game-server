@@ -22,7 +22,7 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
     const capacity=format ? format.ops+format.mrc : 2;
     const guestSlot=slot=>Number.isInteger(slot) && slot>0 && slot<capacity;
     const room=randomUUID();
-    const game=createRoom(mode,{reserveMs,fairPlay:filtered,lobby});
+    const game=createRoom(mode,{reserveMs,fairPlay:filtered,lobby,onOpenSlot});
     const waitingUntil=performance.now()+waitingMs;
     const peers=new Set();
     const invitations=new Map();
@@ -44,6 +44,13 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
       const deadline=inviteDeadline(entry.expires);
       const left=Math.ceil(deadline-performance.now());
       if (left>0) return {invite:entry.secret,expiresInMs:left,...(format && {slot})};
+    }
+    function onOpenSlot(slot) {
+      // A seat move changes which actor this channel grants. Invalidate
+      // the old link even if the person holding it is still loading.
+      renew(slot);
+      const link=invite(slot);
+      if (link) owner?.send({type:'invite',...link});
     }
     function freeInvites() {
       const result=[];
@@ -179,10 +186,7 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
           else if (packet.type==='revokeSpectator') resetViewer(false);
           else if (packet.type==='inviteSpectator' && !finished()) resetViewer(true);
           else if (game.reservation(target)!==0 || finished()) client.send({type:'error',code:'seatReserved',...(format && {slot:target})});
-          else {
-            renew(target);
-            client.send({type:'invite',...invite(target)});
-          }
+          else onOpenSlot(target);
           return true;
         },
         leave() {

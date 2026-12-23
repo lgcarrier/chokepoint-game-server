@@ -9,7 +9,7 @@ The private multiplayer Site uses this mode for games between friends. The host 
 3. Both players select Ready. A three-second countdown begins. Withdrawing a vote or losing a player cancels the countdown. A spectator sees the roster without a vote. In the match, Tab shows the players and I opens host controls. Press F2 for diagnostics.
 4. After a completed match the same two players can select Play again within ten minutes. The room retains its spectator, seats, roles and names. Scores, input, prediction and the simulation reset on restart. Ending the room manually closes it for everyone.
 
-Only the Sites adapter opts into the lobby. Its create packet sets `lobby:true` and can include `team` and `name`. The Worker assigns both seats and accepts only a player's own changes via `{type:'lobby',name?,team?,ready?}`. The client renders confirmed lobby messages. Never start a game or assign a team using a client timer. Both the browser Worker and the Node server still accept the original two-seat flow without the flag.
+Only the Sites adapter opts into the lobby. Its create packet sets `lobby:true` and can include `team` and `name`. For the two presets the Worker assigns both seats and accepts only a player's own changes via `{type:'lobby',name?,team?,ready?}`. The client renders confirmed lobby messages. Never start a game or assign a team using a client timer. Both the browser Worker and the Node server still accept the original two-seat flow without the flag.
 
 ## Phase 11 custom teams
 
@@ -17,11 +17,23 @@ Select **Custom teams**, pick 1–5 starting operators per side and choose the h
 
 Choose an open seat and send its single-use link to the intended player. Use **I** during play. Generating a new link replaces only that seat's invitation. A separate spectator link is available unless limited visibility is selected. Invitations do not grant Site access. Use different tabs for different seats and come back in the original tab to resume.
 
-The Sites bridge sends `{type:'create',mode:'versus',lobby:true,team:'OPS',format:{ops:2,mrc:5,bots:false}}`. Slot 0 is the host. Each subsequent slot maps to a fixed actor on the selected roster. The guest channel opens with `{type:'open',id,role:'guest',slot}`. The number on join and resume must match the mailbox. Only the host receives the array of one-use invitations. The fragment carries the secret and the query string carries only the public slot. A spectator has a separate channel and sends no slot.
+The Sites bridge sends `{type:'create',mode:'versus',lobby:true,team:'OPS',format:{ops:2,mrc:5,bots:false}}`. Slot 0 is the host. Each subsequent slot is a guest channel. Use the current lobby assignment to map a channel to an actor. The guest channel opens with `{type:'open',id,role:'guest',slot}`. The number on join and resume must match the mailbox. Only the host receives the array of one-use invitations. The fragment carries the secret and the query string carries only the public slot. A spectator has a separate channel and sends no slot.
 
 Each player has one independent connection to the host. The existing D1 room/role key distinguishes `guest1` through `guest9`, the preset `guest` and the separate `spectator`. Direct peers negotiate compression for custom guest snapshots. Control traffic and admission credentials stay outside those compressed batches. A guest may fall back to Sites while the others stay Direct. A failed replacement offer can be retried from the selector. It cannot block the host's simulation updates. An overloaded host queue disconnects only that session and keeps its mailbox available for reconnect. The host HUD shows connection counts, with the highest active guest round trip as the timing reading. Per-player route details are in the lobby.
 
 There are no external STUN or TURN servers. Some network pairs will need the Sites relay. The host's upload, CPU and ability to keep the tab running still matter. Measure the actual guests' F2 readings on the target networks before making a playability claim.
+
+## Phase 12 private match operations
+
+The custom lobby groups seats by starting team. The host can step through uncopied links with **Next seat**. The copy indicator is local and does not confirm delivery. All players see guest routes, approximate round trips and an advisory connection check. The host shares only slot, route, bounded timing and a quality label. A missing measurement stays pending.
+
+During setup send `{type:'lobby', revision, move:sourceSlot, to:destinationSlot}` using the displayed roster revision. Guests can move themselves into an available seat. Only the host can move others or swap connected players. The room checks the revision and rejects stale requests. A move changes actor assignments, resets all votes and cancels the countdown. Channel numbers, roles, names and reconnect credentials follow the players. The room replaces any affected open-seat invitation. A host can explicitly release a disconnected guest's reservation with `{type:'lobby', revision, release:slot}`. This invalidates the old return ticket.
+
+Direct peers negotiate binary WebRTC frames to avoid base64 expansion. Older peers can use text frames. The Sites mailbox still uses JSON. Each channel tracks delivery progress even if heartbeat traffic continues. A stalled peer falls back to Sites and retries Direct independently with staggered backoff. Under pressure, newer position samples can replace obsolete ones while transitions and gameplay cues are retained. Active relay requests do not have to drain before Direct can resume.
+
+For HTTP/1 or a measured browser queue delay above 45 ms, the host limits simultaneous exchanges per active relay connection. With two or three relay peers the limit is two, with four or more it is one. A request stuck for 350 ms permits another attempt up to the usual ceiling of four. Direct links and absent players do not consume that budget. After two seconds without evidence of contention, multiplexed connections can use all four requests again.
+
+**F2** shows recent application upload in Mbit/s on the host. This counts Direct payloads and Sites request bodies, including spectator traffic, over a two-second window. It excludes transport headers and retransmissions. Three consecutive samples below 55 Hz, over the 16.7 ms tick budget or over 400 ms behind can trigger a host warning. Use **I → Match health** to inspect guest connections and **Save report** before a rematch. The local JSON includes sampled route counts, returns, upload and 95th-percentile guest round trips capped at 1,000 ms. The slot histories can span replacement players. No names, addresses, keys, invitations or room IDs are included. Guest F2 input acknowledgements are a separate end-to-end measurement.
 
 ## Phase 10 network behaviour
 
@@ -83,7 +95,20 @@ node sites-browser/warmup.mjs
 node sites-browser/phase11.mjs
 CHOKEPOINT_ONE_WAY_MS=40 node sites-browser/phase11.mjs
 node sites-browser/phase11-ui.mjs
+node sites-browser/phase12-lobby.mjs
+node sites-browser/phase12-ui.mjs
+node sites-browser/phase12.mjs
+CHOKEPOINT_RELAY_ONLY=1 node sites-browser/phase12.mjs
+CHOKEPOINT_SOAK_SECONDS=1800 node sites-browser/phase12.mjs
 ```
+
+The Phase 12 lobby test renders the host with nine automated guests. The UI test renders two clients and covers English and French, narrow screens, stale invitations, moves, reload, release, replacement and report privacy. The network test defaults to 40 ± 10 ms per leg with seed 12. It interrupts one Direct channel, stalls another in one direction and verifies fresh inputs through Sites before Direct returns. It then reconnects a third guest through Sites only. The optional 30-minute run samples eight Direct guests, one relay guest and a spectator, requiring continued ticks, acknowledgements, assignments and routes. It does not run eleven renderers.
+
+In comparable local seeded runs, host payload to nine Direct guests fell from about 349 kB/s to 256 kB/s. That comparison excludes the spectator. Treat it as a local measurement. For an internet test, check actual route selection across networks and collect the guest F2 acknowledgement readings alongside the host's report.
+
+With the same seeded 40 ± 10 ms per leg on the local HTTP/1.1 preview, the slowest Direct guest's input p95 was 143 ms after recovery, and the single Sites guest measured 307 ms. With WebRTC unavailable for the whole room, the slowest guest's p95 fell from 1,143 ms to 566 ms after limiting queued exchanges. Those are short, settled samples after rejoining. In a longer, two-minute all-relay run with other tests sharing the machine, the worst sampled input p95 reached 879 ms while the simulation averaged 60 Hz. Forced disruptions produced higher transient delays. A fully relayed room can remain connected and still feel sluggish. The live service and real broadband links may behave differently.
+
+The 30-minute Phase 12 endurance trial used the same 40 ± 10 ms profile, eight Direct guests, one guest on Sites and a spectator. The simulation averaged 60 Hz. Across 165 samples, the highest observed step p99 was 1.8 ms and the highest sampled guest input p95 was 153 ms on Direct and 368 ms on Sites. This trial preceded the multi-relay queue limit and final lobby refinements. The final build passed the shorter mixed and all-relay trials above. A live two-tab match on one device verified admission, a seat change, Direct and the host's health panel. A ten-person internet match across different networks is still needed.
 
 The scale test runs ten isolated Chromium players and a spectator with the actual Workers and transports, without rendering ten maps. It verifies movement and fire, nine Direct guests, a disconnect, bot takeover, a mixed Direct/Sites return and shutdown. Set `CHOKEPOINT_ONE_WAY_MS` to inject a fixed send delay on both ends of each WebRTC link and on each leg of the Sites preview mailbox. This does not simulate congestion or bandwidth limits. The UI test renders full Frimas clients, checks a nine-link lobby, 1v1 play and reload, 1v5 drop-in, and a narrow French setup screen. Its screenshots mask invitation fields and QR codes. These are loopback checks. They cannot measure Internet NAT traversal or ten players' frame rates.
 

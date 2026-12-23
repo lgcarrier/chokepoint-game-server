@@ -4,24 +4,13 @@
 // Never enable Playwright tracing or protocol logging on invitation URLs.
 import {ok as check} from 'node:assert/strict';
 import {setTimeout as sleep} from 'node:timers/promises';
+import {pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
 import {previewOrigin,startWireProxy} from './preview-proxy.mjs';
 
-const delay=Number(process.env.CHOKEPOINT_ONE_WAY_MS||0);
-check(Number.isInteger(delay) && delay>=0 && delay<=150);
-const preview=new URL(previewOrigin());
-let origin=preview.origin,proxy;
 const network=/^\/local\/(bridge|direct|quality|frimas-worker|relay-worker)\.js$/;
 const format={ops:5,mrc:5,bots:false};
 const returning=5;
-let players=[];
-let stage='launch',pageErrors=0,host;
-const browser=await chromium.launch({
-  ...(process.env.CHROME_EXECUTABLE ? {executablePath:process.env.CHROME_EXECUTABLE} :
-    {channel:process.env.CHROME_CHANNEL||'chrome'}),
-  args:['--no-proxy-server'],
-});
-
 const wait=(page,condition,arg)=>page.waitForFunction(condition,arg,{timeout:30000,polling:60});
 const send=(page,packet)=>page.evaluate(p=>qa.send(p),packet);
 const ready=page=>send(page,{type:'lobby',ready:true});
@@ -43,6 +32,7 @@ async function connect({role,slot,format}) {
   const qa=window.qa={
     send(packet){socket.send(JSON.stringify(packet))},
     network(){return socket.diagnostics()},
+    lastSent(){return seq},
     disconnect(){clearInterval(timer);socket.close()},
     resume(){
       window.RTCPeerConnection=undefined;
@@ -86,26 +76,26 @@ async function connect({role,slot,format}) {
       } else if (p.type==='state') {
         qa.state=p;
         if (p.probe) qa.send({type:'pong',id:p.probe});
-      } else if (p.type==='lobby' || p.type==='spectator' || p.type==='closed') qa[p.type]=p;
+      } else if (p.type==='links' || p.type==='lobby' || p.type==='spectator' || p.type==='closed') qa[p.type]=p;
     };
   }
   if (role==='host') open({type:'create',mode:'versus',team:'OPS',lobby:true,format});
   else open({type:role,room,invite,...(role==='join' && {slot})});
 }
 
-async function admit(role,room,{slot,invite}={}) {
+export async function admit({browser,origin,delay,initPage,onError},role,room,{slot,invite}={}) {
   const page=await browser.newPage({serviceWorkers:'block'});
-  if (role==='host') host=page;
   // Delay both directions of the real WebRTC data and pulse channels.
   // This simulates propagation only, without a bitrate cap or packet loss.
-  if(delay)await page.addInitScript(ms=>{
+  if(initPage)await initPage(page,role,slot);
+  else if(delay)await page.addInitScript(ms=>{
     const send=RTCDataChannel.prototype.send;
     RTCDataChannel.prototype.send=function(packet){
       if(this.readyState!=='open')return send.call(this,packet);
       setTimeout(()=>{if(this.readyState==='open')send.call(this,packet)},ms);
     };
   },delay);
-  page.on('pageerror',()=>pageErrors++);
+  page.on('pageerror',onError);
   await page.context().route('**/*',route=>{
     const req=route.request(),url=new URL(req.url());
     return url.origin===origin && (req.isNavigationRequest() || url.pathname==='/wire' || network.test(url.pathname))
@@ -125,14 +115,16 @@ async function admit(role,room,{slot,invite}={}) {
   return page;
 }
 
-function pathsReady(relaySlot) {
+// A null relay slot means the entire room is using Sites.
+function pathsReady(host,relaySlot) {
   return wait(host,slot=>{
     const peers=qa.network().peers;
-    return peers?.length===9 && peers.every(p=>p.peerRoute===(p.slot===slot?'Sites':'Direct'));
+    return peers?.length===9 && peers.every(p=>p.peerRoute===(slot===null || p.slot===slot?'Sites':'Direct'));
   },relaySlot);
 }
 
-async function verifyLinks(relaySlot) {
+async function verifyLinks(players,relaySlot) {
+  const host=players[0];
   const rows=await Promise.all(players.map(page=>page.evaluate(()=>{
     const {route,inputP95Ms,probes,missedProbes,relayRequests}=qa.network();
     return {route,inputP95Ms,probes,missedProbes,relayRequests,failed:qa.failed,
@@ -146,98 +138,125 @@ async function verifyLinks(relaySlot) {
     check(lobby.some(p=>p.slot===r.slot && p.connected && p.seat===r.seat));
     check(Math.abs(r.tick-rows[0].tick)<60);
     if (r.slot===0) continue;
-    const path=r.slot===relaySlot?'Sites':'Direct';
+    const path=relaySlot===null || r.slot===relaySlot?'Sites':'Direct';
     check(peers.find(p=>p.slot===r.slot)?.peerRoute===path && r.route===path);
     check(path==='Direct'?r.probes>r.missedProbes:r.relayRequests>5);
   }
   const direct=rows.filter(r=>r.route==='Direct');
   const timing=await host.evaluate(()=>({serverHz:qa.state.serverHz,stepP99Ms:qa.state.stepP99Ms}));
-  return {...timing,direct:direct.length,slowestDirectP95Ms:Math.max(...direct.map(r=>r.inputP95Ms)),
-    relayP95Ms:rows.find(r=>r.route==='Sites')?.inputP95Ms};
+  const relay=rows.filter(r=>r.route==='Sites');
+  const worst=list=>list.length?Math.max(...list.map(r=>r.inputP95Ms)):undefined;
+  return {...timing,direct:direct.length,slowestDirectP95Ms:worst(direct),relayP95Ms:worst(relay)};
 }
 
-try {
-  if(delay){
-    proxy=await startWireProxy({port:preview.port,delay});
-    origin=proxy.origin;
+// The Phase 12 profile uses the same isolated players, admission checks,
+// fallback, bot takeover, spectator and teardown as the loopback test.
+export async function runScale({delay=Number(process.env.CHOKEPOINT_ONE_WAY_MS||0),
+  jitter=0,seed=11,initPage,onDirect,onMixed,relayOnly=false}={}) {
+  check(Number.isInteger(delay) && delay>=0 && delay<=150);
+  const preview=new URL(previewOrigin());
+  let origin=preview.origin,proxy;
+  let players=[];
+  let stage='launch',pageErrors=0,host;
+  const browser=await chromium.launch({
+    ...(process.env.CHROME_EXECUTABLE ? {executablePath:process.env.CHROME_EXECUTABLE} :
+      {channel:process.env.CHROME_CHANNEL||'chrome'}),
+    args:['--no-proxy-server'],
+  });
+  try {
+    if(delay){
+      proxy=await startWireProxy({port:preview.port,delay,jitter,seed});
+      origin=proxy.origin;
+    }
+    stage='host creation';
+    const open=(...args)=>admit({browser,origin,delay,initPage,onError:()=>pageErrors++},...args);
+    host=await open('host');
+    const {room,invites}=await host.evaluate(()=>qa.tickets);
+    check(invites.length===9 && new Set(invites.map(i=>i.invite)).size===9);
+    invites.sort((a,b)=>a.slot-b.slot);
+    check(invites.every((i,index)=>i.slot===index+1 && i.expiresInMs>0));
+    stage='nine private invitations';
+    players=[host,...await Promise.all(invites.map(i=>open('join',room,i)))];
+    stage='read-only observer';
+    await send(host,{type:'inviteSpectator'});
+    await wait(host,()=>qa.spectator?.status==='invited');
+    const viewer=await open('watch',room,await host.evaluate(()=>qa.spectator));
+    const all=[...players,viewer];
+    await ready(viewer);
+    await wait(viewer,()=>qa.readOnly);
+    stage='ready votes';
+    await Promise.all(players.slice(0,9).map(ready));
+    await wait(host,()=>qa.lobby?.players.filter(p=>p.connected && p.ready).length===9);
+    check(await host.evaluate(()=>qa.lobby.stage==='setup' && qa.state.status==='waiting'));
+    await ready(players[9]);
+    stage='match start';
+    await Promise.all(all.map(page=>wait(page,()=>qa.state?.status==='playing' && qa.state.phase==='live')));
+    stage=relayOnly?'nine Sites guest paths':'nine direct guest paths';
+    await pathsReady(host,relayOnly?null:undefined);
+    stage='ten moving shooters';
+    // The host counts outgoing data-channel payloads to player slots only.
+    // These are application bytes, excluding the viewer and protocol overhead.
+    const measure=()=>host.evaluate(()=>({bytes:qa.network().directBytes,ms:performance.now()}));
+    const before=await measure();
+    await Promise.all(players.map(page=>page.evaluate(()=>qa.play())));
+    await Promise.all(players.map(page=>wait(page,()=>qa.moved && qa.fired && qa.state.ack>=300)));
+    const after=await measure();
+    const initial=await verifyLinks(players,relayOnly?null:undefined);
+    if(relayOnly)check(after.bytes===0);
+    else {
+      initial.hostBytesPerSecond=Math.round(1000*(after.bytes-before.bytes)/(after.ms-before.ms));
+      check(initial.hostBytesPerSecond>0);
+    }
+    check(await viewer.evaluate(()=>qa.state.players.every(p=>p.human && p.observation) && qa.state.ack===undefined));
+    const context={host,viewer,players,wait,step:label=>{stage=label}};
+    const recovery=relayOnly?undefined:await onDirect?.(context);
+    stage='bot takeover';
+    const guest=players[returning];
+    await guest.evaluate(()=>qa.disconnect());
+    await wait(host,slot=>{
+      const p=qa.lobby.players.find(p=>p.slot===slot);
+      return !p.connected && p.reserveMs>0 && qa.state.players.find(a=>a.id===p.seat)?.human===false &&
+        qa.state.players.filter(p=>p.human).length===9;
+    },returning);
+    const tick=await host.evaluate(()=>qa.state.tick);
+    await wait(viewer,t=>qa.state.tick>t+30 && qa.state.players.filter(p=>p.human).length===9,tick);
+    stage='resume without WebRTC';
+    await guest.evaluate(()=>qa.resume());
+    await wait(guest,slot=>qa.restored && qa.welcome.slot===slot && qa.state?.status==='playing',returning);
+    await guest.evaluate(()=>qa.play());
+    await wait(guest,()=>qa.moved && qa.fired && qa.state.ack>=180);
+    stage=relayOnly?'all Sites after return':'mixed direct and Sites relay';
+    await pathsReady(host,relayOnly?null:returning);
+    const mixed=await verifyLinks(players,relayOnly?null:returning);
+    check(await viewer.evaluate(t=>!qa.failed && qa.state.tick>t+90 && qa.state.players.every(p=>p.human),tick));
+    const soak=await onMixed?.(context);
+    stage='host cancellation';
+    await send(host,{type:'cancel'});
+    await Promise.all(all.map(page=>wait(page,()=>qa.closed?.reason==='cancelled')));
+    check(pageErrors===0);
+    const readings=relayOnly?{relay:initial,afterReturn:mixed}:{direct:initial,mixed,recovery};
+    return {oneWayMs:delay,players:10,spectators:1,...readings,soak,botTakeover:true,resumed:true,cancelled:all.length};
+  } catch (error) {
+    const diagnostics=await Promise.all(players.map(page=>page.evaluate(()=>{
+      const d=qa.network();
+      return {slot:qa.welcome?.slot,direct:d.route==='Direct',probes:d.probes,ack:qa.state?.ack,
+        directPeers:d.peers?.filter(p=>p.peerRoute==='Direct').length,peers:d.peers?.length,
+        failures:d.relayFailures,drops:d.directDrops,failed:qa.failed,moved:qa.moved,fired:qa.fired,
+        cancelled:qa.closed?.reason==='cancelled'};
+    }).catch(()=>null)));
+    if (diagnostics.length) console.error(JSON.stringify(diagnostics));
+    // Browser exceptions may contain a complete invitation. Report no raw messages.
+    const line=error.stack?.match(/phase1[12]\.mjs:\d+/)?.[0]||'browser';
+    throw Error('Frimas scale test failed during '+stage+' at '+line+' (page errors '+pageErrors+')');
+  } finally {
+    if (host) {
+      await host.evaluate(()=>{if(window.qa && !qa.closed)qa.send({type:'cancel'})}).catch(()=>{});
+      await sleep(2700); // Give the host time to retire its temporary mailboxes.
+    }
+    await browser.close();
+    proxy?.close();
   }
-  stage='host creation';
-  await admit('host');
-  const {room,invites}=await host.evaluate(()=>qa.tickets);
-  check(invites.length===9 && new Set(invites.map(i=>i.invite)).size===9);
-  invites.sort((a,b)=>a.slot-b.slot);
-  check(invites.every((i,index)=>i.slot===index+1 && i.expiresInMs>0));
-  stage='nine private invitations';
-  players=[host,...await Promise.all(invites.map(i=>admit('join',room,i)))];
-  stage='read-only observer';
-  await send(host,{type:'inviteSpectator'});
-  await wait(host,()=>qa.spectator?.status==='invited');
-  const viewer=await admit('watch',room,await host.evaluate(()=>qa.spectator));
-  const all=[...players,viewer];
-  await ready(viewer);
-  await wait(viewer,()=>qa.readOnly);
-  stage='ready votes';
-  await Promise.all(players.slice(0,9).map(ready));
-  await wait(host,()=>qa.lobby?.players.filter(p=>p.connected && p.ready).length===9);
-  check(await host.evaluate(()=>qa.lobby.stage==='setup' && qa.state.status==='waiting'));
-  await ready(players[9]);
-  stage='match start';
-  await Promise.all(all.map(page=>wait(page,()=>qa.state?.status==='playing' && qa.state.phase==='live')));
-  stage='nine direct guest paths';
-  await pathsReady();
-  stage='ten moving shooters';
-  // The host counts outgoing data-channel payloads to player slots only.
-  // These are application bytes, excluding the viewer and protocol overhead.
-  const measure=()=>host.evaluate(()=>({bytes:qa.network().directBytes,ms:performance.now()}));
-  const before=await measure();
-  await Promise.all(players.map(page=>page.evaluate(()=>qa.play())));
-  await Promise.all(players.map(page=>wait(page,()=>qa.moved && qa.fired && qa.state.ack>=300)));
-  const after=await measure();
-  const direct=await verifyLinks();
-  direct.hostBytesPerSecond=Math.round(1000*(after.bytes-before.bytes)/(after.ms-before.ms));
-  check(direct.hostBytesPerSecond>0);
-  check(await viewer.evaluate(()=>qa.state.players.every(p=>p.human && p.observation) && qa.state.ack===undefined));
-  stage='bot takeover';
-  const guest=players[returning];
-  await guest.evaluate(()=>qa.disconnect());
-  await wait(host,slot=>{
-    const p=qa.lobby.players.find(p=>p.slot===slot);
-    return !p.connected && p.reserveMs>0 && qa.state.players.find(a=>a.id===p.seat)?.human===false &&
-      qa.state.players.filter(p=>p.human).length===9;
-  },returning);
-  const tick=await host.evaluate(()=>qa.state.tick);
-  await wait(viewer,t=>qa.state.tick>t+30 && qa.state.players.filter(p=>p.human).length===9,tick);
-  stage='resume without WebRTC';
-  await guest.evaluate(()=>qa.resume());
-  await wait(guest,slot=>qa.restored && qa.welcome.slot===slot && qa.state?.status==='playing',returning);
-  await guest.evaluate(()=>qa.play());
-  await wait(guest,()=>qa.moved && qa.fired && qa.state.ack>=180);
-  stage='mixed direct and Sites relay';
-  await pathsReady(returning);
-  const mixed=await verifyLinks(returning);
-  check(await viewer.evaluate(t=>!qa.failed && qa.state.tick>t+90 && qa.state.players.every(p=>p.human),tick));
-  stage='host cancellation';
-  await send(host,{type:'cancel'});
-  await Promise.all(all.map(page=>wait(page,()=>qa.closed?.reason==='cancelled')));
-  check(pageErrors===0);
-  console.log(JSON.stringify({oneWayMs:delay,players:10,spectators:1,direct,mixed,botTakeover:true,resumed:true,cancelled:all.length}));
-} catch (error) {
-  const diagnostics=await Promise.all(players.map(page=>page.evaluate(()=>{
-    const d=qa.network();
-    return {slot:qa.welcome?.slot,direct:d.route==='Direct',probes:d.probes,ack:qa.state?.ack,
-      directPeers:d.peers?.filter(p=>p.peerRoute==='Direct').length,peers:d.peers?.length,
-      failures:d.relayFailures,drops:d.directDrops,failed:qa.failed,moved:qa.moved,fired:qa.fired,
-      cancelled:qa.closed?.reason==='cancelled'};
-  }).catch(()=>null)));
-  if (diagnostics.length) console.error(JSON.stringify(diagnostics));
-  // Browser exceptions may contain a complete invitation. Report no raw messages.
-  const line=error.stack?.match(/phase11\.mjs:\d+/)?.[0]||'browser';
-  throw Error('Frimas scale test failed during '+stage+' at '+line+' (page errors '+pageErrors+')');
-} finally {
-  if (host) {
-    await host.evaluate(()=>{if(window.qa && !qa.closed)qa.send({type:'cancel'})}).catch(()=>{});
-    await sleep(2700); // Give the host time to retire its temporary mailboxes.
-  }
-  await browser.close();
-  proxy?.close();
 }
+
+if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href)
+  console.log(JSON.stringify(await runScale()));

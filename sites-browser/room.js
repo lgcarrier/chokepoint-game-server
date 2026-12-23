@@ -1,3 +1,5 @@
+import {connectionCheck,hostMonitor,lobbyLinks} from './match-health.js';
+
 // Private Sites room. The Worker owns seats, ready votes, countdown and score.
 // This controller displays confirmed state and only sends the local player's edits.
 // Opt-in and scoped to the current host tab. Losing foreground or closing
@@ -62,8 +64,10 @@ export function createRoomUI({notice,t,session,send,network}) {
         <option value="OPS">OPS · ${t('Defend','Défense')}</option>
         <option value="MRC">MRC · ${t('Attack','Attaque')}</option>
       </select></label>
+      <label hidden>${t('Your seat','Votre place')}<select id="room-seat"></select></label>
     </div>
-    <div id="room-roster"></div>
+    <div id="room-roster" aria-live="off"></div>
+    <div id="room-check" hidden></div>
     <button type="button" id="room-ready" aria-pressed="false"></button>
     <output id="room-countdown" hidden></output>
     <p id="room-tip"></p>`;
@@ -83,11 +87,122 @@ export function createRoomUI({notice,t,session,send,network}) {
   let rows=[];
   function addRow(role){
     const row=document.createElement('div');
-    row.innerHTML='<b></b><div><div class="room-player"></div><div class="room-role"></div></div><div class="room-status"></div>';
+    row.innerHTML='<b></b><div><div class="room-player"></div><div class="room-role"></div></div><span class="room-signal" hidden></span><div class="room-status"></div>';
     find('roster').append(row);
-    const [side,person,status]=row.children;
+    const [side,person,signal,status]=row.children;
     person.lastChild.textContent=roleName(role);
-    return {row,side,person:person.firstChild,status};
+    return {row,side,person:person.firstChild,signal,status};
+  }
+
+  const seatName=p=>p.team+' '+(Number(p.seat.slice(4))+1);
+  const openSeat=p=>!p.connected && !p.reserveMs;
+  const available=()=>lobby.players.filter(openSeat);
+  const assign=find('seat');
+  const error=document.createElement('div');
+  error.id='room-error';
+  error.hidden=true;
+  error.setAttribute('role','alert');
+  const manager=document.createElement('section');
+  manager.id='room-manager';
+  manager.hidden=true;
+  manager.innerHTML=`
+    <details id="room-edits">
+      <summary>${t('Move or swap players','Déplacer ou échanger des joueurs')}</summary>
+      <div class="room-fields">
+        <label>${t('Player','Joueur')}<select id="room-source"></select></label>
+        <label>${t('Destination','Destination')}<select id="room-target"></select></label>
+      </div>
+      <p>${t('Moving players resets ready checks and replaces any affected open seat link.',
+        'Un déplacement annule les confirmations et renouvelle le lien de la place libre touchée.')}</p>
+      <button type="button" id="room-move"></button>
+    </details>
+    <div id="room-reserved" hidden>
+      <label>${t('Reserved seat','Place réservée')}<select id="room-lost"></select></label>
+      <p>${t('Reopening a seat cancels the disconnected player’s right to return.',
+        'Libérer une place annule le droit de retour du joueur déconnecté.')}</p>
+      <button type="button" id="room-release"></button>
+    </div>`;
+  panel.insertBefore(manager,panel.querySelector('#spectator-invite'));
+  const control=id=>manager.querySelector('#room-'+id);
+  const source=control('source'),target=control('target'),move=control('move');
+  const lost=control('lost'),reopen=control('release');
+  const actor=p=>seatName(p)+' · '+(p.name||roleName(p.role));
+  const destination=p=>p.connected ? actor(p) : seatName(p)+' · '+t('Open','Libre');
+  let pending=false,confirmUntil=0;
+  function options(select,list,label,selected=select.value){
+    const next=list.map(p=>[label(p),String(p.slot)]);
+    if(next.length!==select.options.length || next.some(([text,value],i)=>
+      select.options[i].value!==value || select.options[i].text!==text)){
+      select.replaceChildren(...next.map(([text,value])=>new Option(text,value)));
+    }
+    if(list.some(p=>String(p.slot)===String(selected)))select.value=String(selected);
+  }
+  function targets(){
+    const choices=lobby.players.filter(p=>p.slot!==Number(source.value) && !p.reserveMs);
+    options(target,choices,destination);
+    const swap=choices.some(p=>p.slot===Number(target.value)&&p.connected);
+    move.textContent=swap?t('Swap seats','Échanger les places'):t('Move player','Déplacer le joueur');
+    move.disabled=pending || !source.value || !target.value;
+  }
+  function resetRelease(){
+    confirmUntil=0;
+    reopen.textContent=t('Reopen seat','Libérer la place');
+  }
+  function renderTools(){
+    const hostTools=session.role==='host' && !!format && !!lobby;
+    manager.hidden=!hostTools;
+    if(!hostTools)return;
+    const here=lobby.players.filter(p=>p.connected);
+    const vacant=available();
+    const canMove=Number.isInteger(lobby.revision) && lobby.stage==='setup' && here.length+vacant.length>1;
+    control('edits').hidden=!canMove;
+    if(canMove){
+      options(source,here,actor);
+      targets();
+    }
+    const away=lobby.players.filter(p=>Number.isInteger(lobby.revision) && p.slot && !p.connected && p.reserveMs>0);
+    const previous=lost.value;
+    options(lost,away,actor);
+    control('reserved').hidden=!away.length;
+    if(lost.value!==previous || !confirmUntil)resetRelease();
+    reopen.disabled=pending;
+    manager.hidden=!canMove && !away.length;
+  }
+  function request(values){
+    if(pending)return;
+    pending=true;
+    error.hidden=true;
+    move.disabled=reopen.disabled=assign.disabled=true;
+    send({type:'lobby',revision:lobby.revision,...values});
+  }
+  source.onchange=target.onchange=targets;
+  move.onclick=()=>request({move:Number(source.value),to:Number(target.value)});
+  assign.onchange=()=>{
+    const to=Number(assign.value);
+    if(to!==slot){
+      assign.value=String(slot);
+      request({move:slot,to});
+    }
+  };
+  lost.onchange=resetRelease;
+  reopen.onclick=()=>{
+    if(confirmUntil>performance.now()){
+      resetRelease();
+      request({release:Number(lost.value)});
+    }else{
+      confirmUntil=performance.now()+5000;
+      reopen.textContent=t('Confirm release','Confirmer la libération');
+    }
+  };
+  function seatError(){
+    pending=false;
+    renderTools();
+    assign.disabled=!lobby || lobby.stage!=='setup' || !available().length;
+    const parent=card.hidden ? panel : card;
+    parent.insertBefore(error,parent.lastElementChild);
+    error.textContent=t('That seat changed. Check the roster and try again.',
+      'Cette place a changé. Vérifiez les équipes et réessayez.');
+    error.hidden=false;
   }
 
   function preferences() {
@@ -125,22 +240,122 @@ export function createRoomUI({notice,t,session,send,network}) {
     if(!other)return n+' '+routeName('Direct');
     return (n?n+' '+routeName('Direct')+' · ':'')+other+' '+routeName('Sites');
   }
+  const healthPanel=document.createElement('section');
+  healthPanel.id='room-health';
+  healthPanel.setAttribute('aria-live','off');
+  healthPanel.hidden=true;
+  healthPanel.innerHTML=`
+    <div class="health-head"><strong>${t('Match health','État de la partie')}</strong><button type="button" id="room-report">${t('Save report','Enregistrer le rapport')}</button></div>
+    <div id="room-rates"></div>
+    <p id="room-alert" hidden></p>
+    <div id="room-links"></div>
+    <p>${t('The report stays on this device and excludes names and links.',
+      'Le rapport reste sur cet appareil et exclut les noms et les liens.')}</p>`;
+  panel.insertBefore(healthPanel,manager);
+  let monitor=hostMonitor(),remote=[],receivedAt=-Infinity,sharedAt=-Infinity,lastShared='';
+  let readout='',liveLinks=[];
+  const report=healthPanel.querySelector('#room-report');
+  report.onclick=()=>{
+    if(!monitor.sampled)return;
+    const file=new Blob([JSON.stringify(monitor.report(),null,2)+'\n'],{type:'application/json'});
+    const a=document.createElement('a');
+    a.download='frimas-network.json';
+    a.href=URL.createObjectURL(file);
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  };
+  const quality=health=>({
+    checking:t('Checking','Vérification'),weak:t('Unstable','Instable'),
+    stalled:t('No response','Sans réponse'),good:t('Good','Bonne')
+  })[health]??t('Checking','Vérification');
+  function label(link){
+    if(!link)return quality('checking');
+    const ms=Number.isFinite(link.rttMs)?' · '+Math.round(link.rttMs)+' ms':'';
+    const hint=link.health==='good'?'':' · '+quality(link.health);
+    return routeName(link.peerRoute)+ms+hint;
+  }
+  function warningText(warning){
+    return warning==='host'?t('Host under load','Hôte surchargé'):
+      warning==='link'?t('Unstable connection','Connexion instable'):'';
+  }
+  function paintHealth(){
+    healthPanel.hidden=session.role!=='host' || !monitor.sampled;
+    if(healthPanel.hidden || panel.hidden)return;
+    const alert=healthPanel.querySelector('#room-alert');
+    alert.hidden=!monitor.warning;
+    alert.textContent=warningText(monitor.warning)+' · '+(monitor.warning==='host'?
+      t('Keep this tab active and close other busy apps.','Gardez cet onglet actif et fermez les applications exigeantes.'):
+      t('Check the affected player’s route below.','Vérifiez la connexion du joueur touché ci-dessous.'));
+    healthPanel.querySelector('#room-rates').textContent=readout;
+    const list=healthPanel.querySelector('#room-links');
+    list.replaceChildren(...liveLinks.map(link=>{
+      const row=document.createElement('div');
+      row.dataset.health=link.health;
+      const p=lobby?.players.find(p=>p.slot===link.slot)??lobby?.players[1];
+      const who=document.createElement('b');
+      who.textContent=p?actor(p):guest;
+      if(p)row.style.order=(p.team==='OPS'?0:5)+Number(p.seat.slice(4));
+      const route=document.createElement('span');
+      route.textContent=label(link);
+      row.append(who,route);
+      return row;
+    }));
+  }
+  function sample(info,state,gap,now) {
+    if(session.role!=='host' || !state)return '';
+    const warning=monitor.sample(info,state,gap,now);
+    const fmt=(n,digits)=>Number.isFinite(n)?n.toFixed(digits):'–';
+    readout=t('Upload','Envoi')+' '+fmt(info.uploadBps*8/1e6,2)+' Mbit/s · '+
+      fmt(state.serverHz||null,1)+' Hz · '+fmt(state.stepP99Ms||null,1)+' ms p99';
+    liveLinks=lobbyLinks(info.peers??(info.peerRoute?[{...info,slot:1}]:[]));
+    paintHealth();
+    return warningText(warning);
+  }
   function refreshPath() {
+    if(confirmUntil && confirmUntil<performance.now())resetRelease();
     if (card.hidden) return;
     const info=network();
     const via=route(info);
     const lag=Number.isFinite(info?.rttMs) && via!=='Host' ? ' · '+Math.round(info.rttMs)+' ms' : '';
-    path.textContent=routeSummary(info)+lag;
-    if(format && session.role==='host'){
-      for(const {row,slot} of rows){
-        const link=info?.peers?.find(p=>p.slot===slot);
-        const route=row.querySelector('.room-role');
-        if(!link || !route)continue;
-        route.textContent=routeName(link.peerRoute)+(Number.isFinite(link.rttMs)?' · '+link.rttMs+' ms':'');
-        route.hidden=false;
+    path.textContent=routeSummary(info)+(format && session.role==='host'?'':lag);
+    path.classList.toggle('slow',info?.rttMs>180 || info?.jitterMs>70);
+    if(!format || !lobby || lobby.score)return;
+    const now=performance.now(),isHost=session.role==='host';
+    const playing=lobby.players.filter(p=>p.slot && p.connected);
+    const routes=isHost?lobbyLinks(info?.peers):now-receivedAt<6500?remote.slice():[];
+    if(!isHost && slot && info){
+      const self=lobbyLinks([{...info,slot,peerRoute:info.route}])[0];
+      if(self)routes.splice(0,routes.length,...routes.filter(p=>p.slot!==slot),self);
+    }
+    const links=routes.filter(p=>playing.some(other=>other.slot===p.slot));
+    if(isHost && links.length && now-sharedAt>=1800){
+      const key=JSON.stringify(links);
+      if(key!==lastShared || now-sharedAt>=4000){
+        send({type:'links',links});
+        lastShared=key;
+        sharedAt=now;
       }
     }
-    path.classList.toggle('slow',info?.rttMs>180 || info?.jitterMs>70);
+    for(const {slot:num,signal} of rows){
+      const active=playing.some(p=>p.slot===num);
+      const link=links.find(p=>p.slot===num);
+      signal.hidden=!active;
+      if(active){
+        signal.dataset.health=link?.health??'checking';
+        signal.textContent=label(link);
+        signal.title=quality(link?.health);
+      }
+    }
+    const status=connectionCheck(links,playing.length);
+    const check=find('check');
+    check.dataset.health=status;
+    check.textContent={
+      waiting:t('Connections will be checked as players join.','Les connexions seront vérifiées à l’arrivée des joueurs.'),
+      checking:t('Checking connections…','Vérification des connexions…'),
+      good:t('Connection check passed','Connexions vérifiées'),
+      weak:t('High delay or unstable link. You can still start.','Délai élevé ou lien instable. Vous pouvez quand même commencer.'),
+      stalled:t('A player is not responding. Wait for reconnection.','Un joueur ne répond plus. Attendez la reconnexion.'),
+    }[status];
   }
   setInterval(refreshPath,1000);
   function display(connection) {
@@ -150,7 +365,10 @@ export function createRoomUI({notice,t,session,send,network}) {
     const visible=!!lobby && lobby.stage!=='playing' && ['waiting','ended'].includes(connection);
     card.hidden=!visible;
     notice.classList.toggle('room-open',visible);
-    if (!visible) return;
+    if (!visible) {
+      if(connection!=='playing'){manager.hidden=true;healthPanel.hidden=true}
+      return;
+    }
     const player=local(),isHost=session.role==='host';
     const counting=lobby.stage==='countdown', ended=!!lobby.score;
     const coop=mode==='coop', side=lobby.players[0].team;
@@ -163,8 +381,10 @@ export function createRoomUI({notice,t,session,send,network}) {
         (fair?t(' · Limited visibility',' · Visibilité limitée'):'');
     if(format){
       title.textContent=ended ? title.textContent : 'OPS '+format.ops+' '+t('vs','contre')+' '+format.mrc+' MRC';
+      const readyCount=lobby.players.filter(p=>p.ready && p.connected).length;
       if(!ended)find('format').textContent=lobby.players.filter(p=>p.connected).length+'/'+lobby.players.length+
-        t(' connected',' en ligne')+' · '+(format.bots?t('Bots fill open seats','Bots aux places libres'):t('Players only','Joueurs seulement'))+
+        t(' connected',' en ligne')+' · '+readyCount+
+        t(' ready',readyCount===1?' prêt':' prêts')+' · '+(format.bots?t('Bots fill open seats','Bots aux places libres'):t('Players only','Joueurs seulement'))+
         (fair?t(' · Limited visibility',' · Visibilité limitée'):'');
     }
     if(rows.length!==lobby.players.length){
@@ -175,6 +395,8 @@ export function createRoomUI({notice,t,session,send,network}) {
       const {row,side,person,status}=rows[i];
       rows[i].slot=p.slot;
       row.dataset.team=p.team;
+      if(format)row.style.order=(p.team==='OPS'?0:5)+Number(p.seat.slice(4));
+      rows[i].signal.hidden=true;
       side.textContent=format ? p.team+' '+(Number(p.seat.slice(4))+1) : p.team;
       row.classList.toggle('confirmed',p.ready && p.connected);
       person.textContent=p.name || (p.connected || p.reserveMs ? roleName(p.role) : t('Open seat','Place libre'));
@@ -196,6 +418,15 @@ export function createRoomUI({notice,t,session,send,network}) {
       }
     }
     card.querySelector('.room-fields').hidden=!player || ended;
+    find('check').hidden=!format || ended;
+    team.parentElement.hidden=!!format;
+    assign.parentElement.hidden=!format;
+    if(player && format && !ended){
+      options(assign,[player,...available()],seatName,slot);
+      assign.disabled=!Number.isInteger(lobby.revision) || counting || pending || assign.options.length===1;
+      assign.title=t('Changing seats resets everyone’s ready check.','Changer de place annule toutes les confirmations.');
+    }
+    if(format && isHost)renderTools();
     ready.hidden=!player;
     if (player) {
       name.placeholder=roleName(player.role);
@@ -222,6 +453,7 @@ export function createRoomUI({notice,t,session,send,network}) {
           t('Play begins when every seat is filled and ready.','La partie commence quand toutes les places sont prises et que tout le monde est prêt.');
     }
     if(isHost && format)panel.hidden=false;
+    if(isHost && ended)paintHealth();
     if (isHost && !format) {
       const peer=lobby.players[1];
       panel.hidden=false;
@@ -231,16 +463,34 @@ export function createRoomUI({notice,t,session,send,network}) {
     refreshPath();
   }
   return {
-    preferences,display,
+    preferences,display,sample,seatError,
+    links(packet){
+      if(session.role==='host' || !format || !lobby || lobby.stage==='playing')return;
+      remote=lobbyLinks(packet.links);
+      receivedAt=performance.now();
+      refreshPath();
+    },
     welcome(packet){
       mode=packet.mode;fair=packet.fairPlay===true;lobby=undefined;
       slot=packet.slot;format=packet.format;
+      pending=false;remote=[];sharedAt=receivedAt=-Infinity;lastShared='';
+      error.hidden=true;
       notice.classList.toggle('custom-room',!!format);
     },
     invite(packet){session.newInvite(packet);},
     update(packet) {
+      if(lobby && lobby.match!==packet.match){
+        monitor=hostMonitor();
+        healthPanel.hidden=true;
+      }
+      if(lobby?.revision!==packet.revision)resetRelease();
       lobby=packet;
-      if (format)session.roster(packet);
+      pending=false;
+      error.hidden=true;
+      if (format){
+        session.roster(packet);
+        renderTools();
+      }
       else if (session.role==='host' && packet.stage!=='playing')
         session.state({status:'waiting',peerReserveMs:packet.players[1].reserveMs});
       return local()?.seat;

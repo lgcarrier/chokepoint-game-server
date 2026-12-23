@@ -1,6 +1,6 @@
 // One match per host tab. Only this adapter knows how the private Sites
 // mailbox works. The game and renderer continue to speak the Phase 7 protocol.
-import {ExchangeWindow, InputClock} from './quality.js';
+import {ExchangeWindow, InputClock, UploadWindow, linkHealth} from './quality.js';
 import {openDirect,serveDirect} from './direct.js';
 
 const encode=new TextEncoder(),decode=new TextDecoder();
@@ -12,9 +12,14 @@ function b64(bytes) {
 const un64=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
 const secret=()=>b64(crypto.getRandomValues(new Uint8Array(32)));
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-export async function api(body,keepalive=false,meter){
+export async function api(body,keepalive=false,meter,upload){
   const payload=JSON.stringify(body);
-  if(meter){meter.relayRequests++;meter.relayBytes+=payload.length}
+  if(meter){
+    meter.relayRequests++;
+    meter.relayBytes+=payload.length;
+    meter.relayUploaded=(meter.relayUploaded??0)+payload.length;
+    upload?.record(performance.now(),payload.length);
+  }
   const response=await fetch('/wire',{method:'POST',headers:{'Content-Type':'application/json'},
     body:payload,cache:'no-store',priority:'high',credentials:'same-origin',redirect:'error',
     signal:AbortSignal.timeout(6000),keepalive});
@@ -35,10 +40,38 @@ async function register(info){
 // A fourth field on admission tuples lets older clients retain the original
 // JSON format. Only gameplay batches can be compressed, never credentials,
 // SDP, lobby or other control packets. Bound expansion even after decryption.
-const COMPACT=1, DEFLATE=2, RTC=4, PULSE=8;
+const COMPACT=1, DEFLATE=2, RTC=4, PULSE=8, BINARY=16;
 const capabilities=allowDirect=>COMPACT |
   (globalThis.CompressionStream && globalThis.DecompressionStream ? DEFLATE : 0) |
-  (allowDirect ? RTC|PULSE : 0);
+  (allowDirect ? RTC|PULSE|BINARY : 0);
+
+// A negotiated Direct frame carries precisely the same encrypted payload
+// as the relay, without a base64 conversion at either end. Preserve the
+// full safe-integer range of the two sequence numbers. Sites and older
+// Direct peers continue to use the JSON envelope.
+const headerSize=17;
+function directFrame(seq,ack,data,ping) {
+  const bytes=new Uint8Array(headerSize+data.length);
+  const header=new DataView(bytes.buffer);
+  header.setFloat64(0,seq);
+  header.setFloat64(8,ack);
+  bytes[16]=Number(ping);
+  if(data.length)bytes.set(data,headerSize);
+  return bytes.buffer;
+}
+function readDirect(value,binary) {
+  if(typeof value==='string'){
+    if(value.length>65000)return;
+    const msg=JSON.parse(value);
+    if(typeof msg?.data==='string')return msg;
+  }else if(binary && value instanceof ArrayBuffer &&
+      value.byteLength>=headerSize && value.byteLength<=65000){
+    const header=new DataView(value);
+    if(header.getUint8(16)>1)return;
+    return {seq:header.getFloat64(0),ack:header.getFloat64(8),ping:!!header.getUint8(16),
+      data:value.byteLength===headerSize?'':new Uint8Array(value,headerSize)};
+  }
+}
 // The numbered mailbox is explicit even for slot 1. Legacy two-person
 // games keep their unnumbered guest channel. The application role is
 // always guest, distinct from the per-seat wire key.
@@ -52,7 +85,15 @@ const admission=new Set(['join','watch','resume','welcome']);
 const compressible=new Set(['state','cues','input','pong']);
 const batchLimit=45_000;
 async function transform(bytes,stream){
-  const reader=new Blob([bytes]).stream().pipeThrough(stream).getReader();
+  // Feed the typed array directly. Drain concurrently for backpressure,
+  // without constructing and copying a Blob on each recipient's frame.
+  const writer=stream.writable.getWriter();
+  const [,output]=await Promise.all([
+    writer.write(bytes).then(()=>writer.close()),drain(stream.readable.getReader()),
+  ]);
+  return output;
+}
+async function drain(reader){
   let size=0;
   const chunks=[];
   for(;;){
@@ -62,6 +103,7 @@ async function transform(bytes,stream){
     if(size>batchLimit){await reader.cancel();throw Error('Batch too large')}
     chunks.push(value);
   }
+  if(chunks.length===1)return chunks[0];
   const output=new Uint8Array(size);
   let offset=0;
   for(const chunk of chunks){output.set(chunk,offset);offset+=chunk.length}
@@ -104,12 +146,14 @@ class RelayIO {
       this.jobs.delete(data.id);
       clearTimeout(job.timer);
       job.stats.relayBytes+=data.bytes;
+      job.stats.relayUploaded+=data.uploaded??0;
+      job.upload.record(performance.now(),data.uploaded);
       if(data.failed)job.reject(Object.assign(Error('Relay exchange'),{status:data.status}));
       else job.resolve(data);
     };
     worker.postMessage({info,side});
   }
-  run(body,list,features,stats) {
+  run(body,list,features,stats,upload) {
     const id=++this.serial;
     stats.relayRequests++;
     return new Promise((resolve,reject)=>{
@@ -117,7 +161,7 @@ class RelayIO {
         this.jobs.delete(id);
         reject(Error('Relay timeout'));
       },7000);
-      this.jobs.set(id,{timer,stats,resolve,reject});
+      this.jobs.set(id,{timer,stats,upload,resolve,reject});
       this.worker.postMessage({id,body,list,features});
     });
   }
@@ -137,6 +181,7 @@ class RelayIO {
 export class Channel {
   constructor({role,room,key,invite,allowDirect=true,rtc},side,onpacket,onlost){
     this.meta={role,room,key}; this.invite=invite;
+    this.numbered=/^guest[1-9]$/.test(role);
     this.side=side; this.host=side==='host'; this.onpacket=onpacket; this.onlost=onlost;
     this.lastSeen=this.lastSuccess=this.lastLease=performance.now();
     this.seq=Date.now()*1000;this.read=0;this.pending=[];this.count=0;this.next=0;
@@ -144,10 +189,11 @@ export class Channel {
     this.features=0;this.generation=0;this.attempts=0;
     this.leaseRetryAt=0;
     this.exchanges=new ExchangeWindow();
+    this.upload=new UploadWindow();
     this.lastDispatch=-Infinity;
     this.failures=0;this.retryRelayAt=0;
-    this.stats={relayUnavailable:false,relayRequests:0,relayBytes:0,relayFailures:0,relayProbes:0,
-      directBytes:0,directDrops:0,directReconnects:0,coalescedStates:0,coalescedInputs:0};
+    this.stats={relayUnavailable:false,relayRequests:0,relayBytes:0,relayUploaded:0,relayFailures:0,relayProbes:0,
+      directBytes:0,directDrops:0,directReconnects:0,pacedStates:0,coalescedStates:0,coalescedInputs:0};
     this.crypt=crypto.subtle.importKey('raw',un64(invite),'AES-GCM',false,['encrypt','decrypt']);
   }
   start(){
@@ -159,11 +205,14 @@ export class Channel {
     void this.poll();
   }
   diagnostics(){
-    const recent=this.peerId && performance.now()-this.measuredAt<3000;
     const now=performance.now();
-    return {...this.stats,...this.exchanges.read(now),...this.probes,peerRoute:this.peerId?(this.direct?'Direct':'Sites'):undefined,
+    const recent=this.peerId && now-this.measuredAt<3000;
+    const link={...this.stats,...this.exchanges.read(now),...this.probes,
+      peerRoute:this.peerId?(this.direct?'Direct':'Sites'):undefined,
+      uploadBps:this.upload.read(now),lastSeenMs:this.peerId?Math.max(0,Math.round(now-this.lastSeen)):undefined,
       rttMs:recent?Math.round(this.rtt):undefined,
       jitterMs:recent && this.jitter!==undefined?Math.round(this.jitter):undefined};
+    return {...link,health:linkHealth(link)};
   }
   // Measure one cumulative acknowledgement at a time on our own clock.
   // Never mix paths or use a remote timestamp for the connection meter.
@@ -187,7 +236,7 @@ export class Channel {
   params(iv,side,n) {
     return {name:'AES-GCM',iv,additionalData:encode.encode([this.meta.room,this.meta.role,side,n].join('/'))};
   }
-  async seal(seq,packets,compress=false) {
+  async seal(seq,packets,compress=false,binary=false) {
     const iv=crypto.getRandomValues(new Uint8Array(12));
     let data=encode.encode(JSON.stringify(packets));
     if(compress && data.length>=1024 && (this.features & DEFLATE) &&
@@ -200,10 +249,10 @@ export class Channel {
     const raw=await crypto.subtle.encrypt(this.params(iv,this.side,seq),await this.crypt,data);
     const bytes=new Uint8Array(raw.byteLength+12);
     bytes.set(iv);bytes.set(new Uint8Array(raw),12);
-    return b64(bytes);
+    return binary?bytes:b64(bytes);
   }
   async open(raw,seq){
-    const data=un64(raw);
+    const data=typeof raw==='string'?un64(raw):raw;
     const plain=await crypto.subtle.decrypt(this.params(data.slice(0,12),this.host?'peer':'host',seq),
       await this.crypt,data.slice(12));
     let bytes=new Uint8Array(plain);
@@ -216,6 +265,7 @@ export class Channel {
     const size=packetSize(packet);
     if(size>batchLimit)return;
     const prev=this.pending.at(-1), prior=prev?.packet;
+    const snapshot=this.host && packet?.type==='state';
     if(prev?.id===id && packet?.type==='state' && prior?.type==='state' &&
         (this.features & COMPACT) && prior.round===packet.round && prior.phase===packet.phase &&
         prior.status===packet.status){
@@ -223,6 +273,7 @@ export class Channel {
       // can retire just those cues without acknowledging a newer pose.
       const {events,equipment,probe}=prior;
       this.pending.pop();
+      if(prev.paced && prev.seq===undefined)this.stats.pacedStates++;
       if(events?.length||equipment?.length||probe){
         const cues={type:'cues',events,equipment,probe};
         this.pending.push({...prev,packet:cues,size:packetSize(cues)});
@@ -258,6 +309,7 @@ export class Channel {
     if(input){
       const cmd=packet.input;
       if(cmd.fire || cmd.ads || cmd.interact || cmd.grenade ||
+         (this.numbered && (cmd.forward || cmd.right || cmd.jump || cmd.crouch)) ||
          cmd.yaw!==this.previousInput?.yaw || cmd.pitch!==this.previousInput?.pitch){
         this.trackingUntil=performance.now()+150;
       }
@@ -266,7 +318,21 @@ export class Channel {
     // Worker snapshots drive the host exchange even when a background
     // tab's timers are throttled. Keep only one flush queued per turn.
     const control=!compressible.has(packet?.type);
-    if(this.direct || control)this.next=0;
+    // Reduce only supersedable pose traffic on the affected link. A
+    // congested guest must not reduce the simulation or other guests'
+    // cadence. Never hold a phase change, objective cue or input edge.
+    const now=performance.now();
+    const pace=snapshot && (this.features & COMPACT) && packet.status==='playing' &&
+      packet.phase===this.lastPhase && packet.round===this.lastRound &&
+      !packet.events?.length && !packet.equipment?.length && !packet.probe &&
+      (now<this.pressuredUntil || (!this.direct && this.count>=3 && this.rtt>450) ||
+       (this.direct && now-this.measuredAt<3000 && this.rtt>200 && this.jitter>40)) &&
+      this.pending.every(item=>item.seq!==undefined || item.packet?.type==='state');
+    if(snapshot){this.lastPhase=packet.phase;this.lastRound=packet.round}
+    if(pace && now<this.lastDispatch+78){
+      this.pending.at(-1).paced=true;
+      this.next=this.lastDispatch+78;
+    }else if(this.direct || control)this.next=0;
     else if(packet?.type==='state' || edge || packet?.type==='pong')
       this.next=Math.min(this.next,this.lastDispatch+(edge ? 10:18));
     this.flush();
@@ -297,6 +363,7 @@ export class Channel {
     this.disconnectRTC();
     this.features=0;
     this.previousInput=undefined;
+    this.lastPhase=this.lastRound=undefined;
     this.playing=false;
     this.peerId=null;
   }
@@ -305,12 +372,23 @@ export class Channel {
     if(this.direct && retry)this.stats.directDrops++;
     this.probes=undefined;
     this.pc=null;this.direct=null;this.retryAt=0;this.next=0;
+    this.pressuredUntil=0;
+    this.lastDirectAck=undefined;
+    if(retry)this.retryRelayAt=0;
     this.clearSamples();
     clearTimeout(this.rtcTimer);
     this.pending=this.pending.filter(item=>item.packet?.type!=='rtc');
     old?.close();
     if(retry && !this.dead && this.host && this.peerId){
-      this.retryAt=performance.now()+Math.min(30_000,2500*2**Math.min(4,this.attempts++));
+      // A shared outage should not cause nine ICE restarts on one frame.
+      // Each slot has its own bounded retry clock, including at the cap.
+      const stagger=(this.slot??0)*95;
+      const attempt=this.attempts++;
+      // A previously working path deserves one early retry. Keep slow
+      // discovery for network pairs that have never connected directly.
+      const wait=this.slot && this.hadDirect && !attempt ? 900+this.slot*35 :
+        Math.min(30_000-stagger,2500*2**Math.min(4,attempt)+stagger);
+      this.retryAt=performance.now()+wait;
     }
   }
   negotiate(id,offer,generation){
@@ -326,23 +404,31 @@ export class Channel {
       if(type==='failed')return fail();
       if(type==='signal')return this.send(id,{type:'rtc',sdp:value,generation:this.generation});
       if(type==='probes'){this.probes=value;return}
+      if(type==='pressure'){this.pressuredUntil=performance.now()+750;return}
       if(type==='open'){
         clearTimeout(this.rtcTimer);
-        this.direct=pc;this.lastDirect=performance.now();this.next=0;
+        this.direct=pc;this.lastDirect=this.lastDirectAck=performance.now();this.next=0;
+        this.directAckSeq=this.seq;
         if(this.hadDirect)this.stats.directReconnects++;
         this.hadDirect=true;this.attempts=0;
         this.clearSamples();
         void this.poll();
         return;
       }
-      if(type!=='data' || this.direct!==pc || typeof value!=='string'||value.length>65000)return;
+      if(type!=='data' || this.direct!==pc)return;
       try{
-        const msg=JSON.parse(value);
-        if(!Number.isSafeInteger(msg.seq)||!Number.isSafeInteger(msg.ack) ||
-           msg.seq<1||msg.ack<0||typeof msg.data!=='string')return;
-        this.lastDirect=performance.now();
+        const msg=readDirect(value,this.features & BINARY);
+        if(!msg || !Number.isSafeInteger(msg.seq) || !Number.isSafeInteger(msg.ack) ||
+           msg.seq<1 || msg.ack<0)return;
+        const fresh=msg.seq>this.read;
         void this.apply(msg).then(()=>{
-          if(this.direct===pc && msg.ping){this.next=0;void this.poll()}
+          if(this.direct!==pc || !fresh)return;
+          this.lastDirect=performance.now();
+          if(msg.ack>this.directAckSeq && msg.ack<=this.seq){
+            this.directAckSeq=msg.ack;
+            this.lastDirectAck=this.lastDirect;
+          }
+          if(msg.ping){this.next=0;void this.poll()}
         }).catch(fail);
       }catch{fail()}
     };
@@ -396,7 +482,11 @@ export class Channel {
   async poll(){
     const now=performance.now();
     if(this.dead)return;
-    if(this.direct && now-this.lastDirect>1200)this.disconnectRTC(true);
+    // A one-way stall can leave incoming data flowing but the remote
+    // inputs or snapshots unacknowledged. Fall back before room timeout.
+    const silence=this.numbered && this.playing?1100:1200;
+    if(this.direct && (now-this.lastDirect>silence || now-this.lastDirectAck>1500))
+      this.disconnectRTC(true);
     // A guest returning after sleep may still have a 90-second reservation.
     // Only host exchanges renew the mailbox lease. An offline guest
     // follows normal reconnect logic until Sites actually denies access.
@@ -406,20 +496,30 @@ export class Channel {
       if(this.dead)return;
     }
     if(this.retryAt && now>=this.retryAt && !this.silent)void this.negotiate(this.peerId);
-    if(this.count>=4 || now<this.next || (!this.direct && now<this.retryRelayAt))return;
+    // In-flight Sites requests may be waiting on a failed network. They
+    // must not prevent a newly established Direct link from taking over.
+    if((this.direct?this.encoding:this.count>=4) || now<this.next ||
+        (!this.direct && now<this.retryRelayAt))return;
+    // Under contention leave the latest pose in the coalescing queue,
+    // rather than putting stale requests in the browser's socket queue.
+    // A stuck exchange cannot block a second attempt indefinitely.
+    if(!this.direct && this.playing && this.count && this.relayLimit &&
+        now-this.lastDispatch<350 && this.count>=this.relayLimit(now))return;
     const idle=this.host && (!this.connected || this.silent || !this.id);
     const fresh=this.pending.at(-1)?.seq===undefined && this.pending.length>0;
     // Read-only discovery while waiting. A normal exchange renews the
     // 60-second host lease every 15 seconds even with no active guest.
     const peek=idle && !fresh && now-this.lastLease<15_000;
     const fast=this.direct;
+    const binary=fast && (this.features & BINARY);
     // An idle lobby needs only periodic liveness messages. During play a
     // snapshot normally arrives every 50 ms. Avoid retransmitting the same
     // state immediately before the next one, including under timer jitter.
     if(!fast && !idle && this.host && this.playing && !fresh && now-this.lastDispatch<82)return;
     // With no new aim or action, a guest can skip a redundant poll.
     // Presses and releases still wake the channel in send().
-    const cadence=this.host ? 50 : now<this.trackingUntil ? 48 : 72;
+    const active=now<this.trackingUntil;
+    const cadence=this.host ? 50 : !active ? 72 : this.numbered && this.count<3 ? 42 : 48;
     const interval=fast ? 200 : idle ? (this.connected?260:this.slot?1200:480) :
       this.playing ? cadence : fresh ? 110 : 420;
     this.next=now+interval;
@@ -439,7 +539,13 @@ export class Channel {
         if(io)batch=list;
         // Nine individualized views share the host's upstream. Use the
         // negotiated gameplay codec on Direct for custom rosters too.
-        const data=!io && list.length?await this.seal(seq,list,!fast || !!this.slot):'';
+        let data='';
+        if(!io && list.length){
+          if(fast)this.encoding=true;
+          try{
+            data=await this.seal(seq,list,!fast || !!this.slot || this.meta.role==='spectator',binary);
+          }finally{if(fast)this.encoding=false}
+        }
         if(this.dead)return;
         const time=performance.now();
         const ping=!!this.peerId && (!this.sample || time-this.sample.time>2500) &&
@@ -447,19 +553,25 @@ export class Channel {
         if(ping)this.sample={seq,time};
         if(fast && fast===this.direct){
           try{
-            const wire=JSON.stringify({seq,ack,data,ping});
+            const wire=binary?directFrame(seq,ack,data,ping):JSON.stringify({seq,ack,data,ping});
+            const bytes=binary?wire.byteLength:wire.length;
             fast.send(wire);
-            this.stats.directBytes+=wire.length;
+            this.stats.directBytes+=bytes;
+            this.upload.record(time,bytes);
             // Keep D1 fresh enough for reloads even on a direct link.
             if(now-this.lastLease<10_000 || now<this.leaseRetryAt || this.count>1)return;
           }catch{this.disconnectRTC(true)}
         }
+        // A drop can race an asynchronous seal just as four older HTTP
+        // requests are still outstanding. Leave the batch queued then.
+        if(this.count>4)return;
+        if(binary && data.length)data=b64(data);
         body={...this.meta,...auth,op:'x',side:this.side,seq,ack,data,freshOnly:true};
       }
       let result,decoded;
       try{
-        if(io)({result,decoded}=await io.run(body,batch,this.features,this.stats));
-        else result=await api(body,false,this.stats);
+        if(io)({result,decoded}=await io.run(body,batch,this.features,this.stats,this.upload));
+        else result=await api(body,false,this.stats,this.upload);
         this.exchanges.record(performance.now(),false);
       }catch(error){
         this.exchanges.record(performance.now(),true);
@@ -517,6 +629,15 @@ export class BrowserRoom {
     this.allowDirect=allowDirect;this.rtc=rtc;
     this.worker=new Worker('/local/frimas-worker.js');
     this.worker.onerror=()=>socket.reject('workerFailed');
+    // Observe only local queue timing. No resource names leave the host.
+    if(globalThis.PerformanceObserver){
+      try{
+        this.timing=new PerformanceObserver(list=>{
+          for(const entry of list.getEntries())this.observeRelay(entry);
+        });
+        this.timing.observe({type:'resource'});
+      }catch{this.timing?.disconnect()}
+    }
     // Only initial admission blocks the ordered stream of host packets.
     // Subsequent mailbox writes must never stall local state or input ACKs.
     let admission=Promise.resolve();
@@ -524,22 +645,23 @@ export class BrowserRoom {
     this.worker.onmessage=({data})=>{
       if(data.type==='ready')return socket.opened();
       if(data.id==='host'){
-        const packet=data.packet;
+        const packet=data.packet,issuedAt=performance.now();
         if(packet?.type==='invite' || packet?.type==='spectator'){
           const key=packet.type==='spectator'?'spectator':playerKey(packet.slot);
+          // Moving twice can rotate this slot again before its first
+          // registration returns. Only the latest link may reach the UI.
+          const current=()=>offers.get(key)===task;
           const task=(offers.get(key)??admission).then(()=>{
-            if(!this.ended)return this.local(data);
+            if(!this.ended && (current() || !packet.invite))return this.local(data,issuedAt,current);
           }).catch(()=>{
-            if(this.ended)return;
+            if(this.ended || !current())return;
             // Don't publish an unregistered secret. The host can retry
             // just this seat without kicking anyone else out of the room.
-            socket.deliver(packet.type==='spectator'?
-              {type:'spectator',status:'off',failed:true}:
-              {type:'invite',slot:packet.slot,failed:true});
+            this.unavailable(key,packet.slot);
           }).finally(()=>{if(offers.get(key)===task)offers.delete(key)});
           offers.set(key,task);
         }else{
-          admission=admission.then(()=>this.local(data)).catch(()=>socket.reject('relayUnavailable'));
+          admission=admission.then(()=>this.local(data,issuedAt)).catch(()=>socket.reject('relayUnavailable'));
         }
         return;
       }
@@ -552,6 +674,22 @@ export class BrowserRoom {
         if(data.type==='close'){ch.leave();ch.workerId=ch.id=null}
       }
     };
+  }
+  observeRelay(entry){
+    if(!entry.name.endsWith('/wire'))return;
+    // HTTP/1 shares a small connection pool. Multiplexed transports
+    // keep the normal pipeline unless requests queue before dispatch.
+    const queue=entry.requestStart-entry.fetchStart;
+    if(entry.nextHopProtocol?.startsWith('http/1') || queue>45)
+      this.limitedUntil=performance.now()+2000;
+  }
+  relayLimit(now){
+    if(!(now<this.limitedUntil))return 4;
+    let peers=0;
+    for(const ch of this.channels.values()){
+      if(!ch.direct && ch.peerId && !ch.silent && !ch.dead)peers++;
+    }
+    return peers>=4?1:peers>=2?2:4;
   }
   workerSend(type,id,role,packet,slot){this.worker.postMessage({type,id,role,packet,slot})}
   async offer(role,invite,slot){
@@ -582,14 +720,23 @@ export class BrowserRoom {
         this.workerSend('open',ch.workerId,role,undefined,slot);
       }
       this.workerSend('message',ch.workerId,role,packet);
-    },()=>{
+    },fatal=>{
+      // A long host outage can expire an unused mailbox before its UI
+      // countdown ends. Withdraw the stale link without reissuing it.
+      if(fatal && !ch.token && !this.ended && this.channels.get(key)===ch)
+        this.unavailable(key,slot);
       if(ch.id)ch.send(ch.id,null);
       leave();
     });
     ch.slot=slot;
+    ch.relayLimit=now=>this.relayLimit(now);
     this.channels.set(key,ch);ch.start();
   }
-  async local({type,packet}){
+  unavailable(key,slot){
+    this.socket.deliver(key==='spectator'?
+      {type:'spectator',status:'off',failed:true}:{type:'invite',slot,failed:true});
+  }
+  async local({type,packet},issuedAt=performance.now(),current=()=>true){
     if(type==='close'){this.socket.closed();return}
     if(packet.type==='welcome'){
       this.room=packet.room;
@@ -604,6 +751,17 @@ export class BrowserRoom {
     const viewer=packet.type==='spectator'?packet:packet.spectator;
     if(viewer?.invite) await this.offer('spectator',viewer.invite);
     if(viewer?.status==='off')this.retire('spectator');
+    if(!current() || this.ended)return;
+    const elapsed=Math.ceil(performance.now()-issuedAt);
+    for(const item of [packet,...(packet.invites??[]),packet.spectator]){
+      if(!item?.invite || !Number.isFinite(item.expiresInMs))continue;
+      item.expiresInMs=Math.max(0,item.expiresInMs-elapsed);
+      if(!item.expiresInMs){
+        delete item.invite;
+        item.failed=true;
+        if(item.status==='invited')item.status='off';
+      }
+    }
     this.socket.deliver(packet);
     if(packet.type==='closed')this.shutdown(packet.reason);
   }
@@ -622,16 +780,23 @@ export class BrowserRoom {
     this.workerSend('message','host','host',packet);
   }
   diagnostics(){
-    if(!this.format)return this.channels.get('guest')?.diagnostics();
     const peers=[];
-    for(const ch of this.channels.values()){
-      if(ch.slot && ch.peerId)peers.push({slot:ch.slot,...ch.diagnostics()});
+    let guest,uploadBps=0;
+    for(const [role,ch] of this.channels){
+      const link=ch.diagnostics();
+      // Include the spectator, fallback and idle mailbox traffic in the
+      // uplink reading. Player counters continue to exclude the viewer.
+      uploadBps+=link.uploadBps;
+      if(role==='guest')guest=link;
+      if(ch.slot && ch.peerId)peers.push({slot:ch.slot,...link});
     }
+    if(!this.format)return guest && {...guest,uploadBps};
     // Preserve the HUD's single-link reading using the slowest active
     // guest. The room shows each individual path and the combined totals.
     const slow=peers.reduce((a,b)=>!a || (b.rttMs??0)>(a.rttMs??0)?b:a,null);
-    const info={...slow,peers};
-    for(const key of ['relayBytes','relayRequests','relayFailures','directBytes'])
+    const info={...slow,peers,uploadBps};
+    for(const key of ['relayBytes','relayUploaded','relayRequests','relayFailures','directBytes',
+      'directDrops','directReconnects','pacedStates','coalescedStates'])
       info[key]=peers.reduce((sum,p)=>sum+p[key],0);
     return info;
   }
@@ -639,6 +804,7 @@ export class BrowserRoom {
   shutdown(reason='cancelled'){
     if(this.ended)return;
     this.ended=true;
+    this.timing?.disconnect();
     this.worker.terminate();
     for(const role of this.channels.keys())this.retire(role,reason);
   }

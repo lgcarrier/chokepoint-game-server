@@ -5,29 +5,34 @@ import {Pulse} from './quality.js';
 
 export function openDirect({offer,pulse},report) {
   const pc=new RTCPeerConnection({iceServers:[]});
-  let closed=false,dc,probe,timer;
+  let closed=false,dc,probe,timer,pressureAt=0;
   const fail=()=>{if(!closed)report('failed')};
   pc.onconnectionstatechange=()=>{
     if(['failed','closed','disconnected'].includes(pc.connectionState))fail();
   };
+  function probeNow(){
+    if(closed || !probe || dc?.readyState!=='open')return;
+    const now=performance.now();
+    probe.tick(now);
+    report('probes',probe.report(now));
+  }
   function accept(channel) {
     if(closed){channel.close();return}
     if(channel.label==='frimas-pulse' && !probe && pulse){
       probe=new Pulse(channel);
-      timer=setInterval(()=>{
-        if(dc?.readyState!=='open')return;
-        const now=performance.now();
-        probe.tick(now);
-        report('probes',probe.report(now));
-      },250);
+      channel.onopen=probeNow;
+      timer=setInterval(probeNow,250);
       return;
     }
     if(channel.label!=='frimas'||dc){channel.close();return}
     dc=channel;
-    dc.onopen=()=>{if(!closed)report('open')};
+    dc.binaryType='arraybuffer';
+    dc.onopen=()=>{if(!closed){report('open');probeNow()}};
     dc.onerror=dc.onclose=fail;
     dc.onmessage=({data})=>{
-      if(!closed && typeof data==='string' && data.length<=65000)report('data',data);
+      if(closed)return;
+      if((typeof data==='string' && data.length<=65000) ||
+          (data instanceof ArrayBuffer && data.byteLength<=65000))report('data',data);
     };
   }
   async function negotiate(){
@@ -55,6 +60,12 @@ export function openDirect({offer,pulse},report) {
     send(data){
       if(closed)return;
       if(dc?.readyState!=='open' || dc.bufferedAmount>131072)return fail();
+      // Report congestion to the host before the hard disconnect limit.
+      // Keep the data channel reliable and ordered for commands and events.
+      if(dc.bufferedAmount>=8192 && performance.now()>=pressureAt){
+        pressureAt=performance.now()+250;
+        report('pressure');
+      }
       try{dc.send(data)}catch{fail()}
     },
     close(){
@@ -73,13 +84,13 @@ export function requestDirect(options,report){
   postMessage({type:'direct',options,port:port2},[port2]);
   return {
     answer:value=>port1.postMessage({type:'answer',value}),
-    send:value=>port1.postMessage({type:'send',value}),
+    send:value=>port1.postMessage({type:'send',value},value instanceof ArrayBuffer?[value]:[]),
     close(){port1.postMessage({type:'close'});port1.close()},
   };
 }
 
 export function serveDirect(port,options,links){
-  const report=(type,value)=>port.postMessage({type,value});
+  const report=(type,value)=>port.postMessage({type,value},value instanceof ArrayBuffer?[value]:[]);
   let rtc;
   try{rtc=openDirect(options,report)}
   catch{report('failed');port.close();return}

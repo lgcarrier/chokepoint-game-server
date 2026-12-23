@@ -93,3 +93,68 @@
 @media(max-width:480px){
   #cp-local .custom-room #room-roster .room-role:not([hidden]){display:block;margin-left:0}
 }
+
+/* Custom rosters stay sorted by team, even after two players trade seats. */
+#cp-local .custom-room #room-roster>div {
+  grid-template-columns:3.1em minmax(0,1fr) auto auto;
+  min-height:2.15em; padding:.34em .58em;
+}
+#cp-local .custom-room #room-roster .room-status{grid-column:4}
+#cp-local .custom-room #room-roster .room-player{overflow-wrap:anywhere}
+#cp-local .room-signal {font:600 .9rem var(--f-label);text-align:right;color:var(--bone-dim)}
+#cp-local #room-check {font:600 .96rem/1.25 var(--f-label);margin:0 0 .8em;color:var(--bone-dim);display:flex;align-items:center;gap:.55em}
+#cp-local #room-check::before{content:'';flex:none;width:.62em;height:.62em;background:currentColor;clip-path:polygon(0 100%,0 65%,22% 65%,22% 100%,38% 100%,38% 36%,61% 36%,61% 100%,77% 100%,77% 0,100% 0,100% 100%)}
+#cp-local :is(#room-check,.room-signal,#room-links>div)[data-health=good]{color:#81d7bc}
+#cp-local :is(#room-check,.room-signal,#room-links>div):is([data-health=stalled],[data-health=weak]),#cp-local #room-error,#cp-local #room-health #room-alert{color:var(--amber)}
+#cp-local #room-manager,#cp-local #room-health {
+  text-align:left;margin-top:.65em;border-top:1px solid #ffffff28;padding:.8em 0 .25em;min-width:0;
+}
+#cp-local #room-manager summary{font:700 1.02rem var(--f-label);color:var(--bone);cursor:pointer}
+#cp-local #room-manager summary:is(:hover,:focus-visible){color:var(--amber)}
+#cp-local #room-manager button:disabled {color:var(--bone-dim);cursor:default}
+#cp-local #room-manager label {display:grid;gap:.3em;font:600 .94rem var(--f-label);min-width:0;color:var(--bone-dim)}
+#cp-local #room-manager select {min-width:0;width:100%;height:2.55em;padding:.4em .5em;background:#080d11;color:var(--bone);border:1px solid #ffffff40;font:600 1rem var(--f-label);color-scheme:dark}
+#cp-local #room-manager .room-fields{gap:.6em}
+#cp-local #room-reserved {margin-top:.65em}
+#cp-local :is(#room-manager,#room-health) p,#cp-local #room-error {font:500 .94rem/1.3 var(--f-label);margin:.4em 0 .1em}
+#cp-local :is(#room-manager,#room-health) p {color:var(--bone-dim)}
+#cp-local #room-health .health-head,#cp-local #room-links>div{display:flex;justify-content:space-between;align-items:baseline;gap:.45em;flex-wrap:wrap}
+#cp-local #room-health .health-head strong {font:700 1.1rem var(--f-label);color:var(--bone)}
+#cp-local #room-health .health-head button {font:650 .96rem var(--f-label);padding:.1em 0}
+#cp-local #room-rates {color:var(--bone);margin:.5em 0;font:600 1rem var(--f-label)}
+#cp-local #room-links>div {font:500 .95rem var(--f-label);border-top:1px solid #ffffff14;padding:.34em 0}
+#cp-local #room-links>div b {font:650 .96rem var(--f-label);color:var(--bone);overflow-wrap:anywhere}
+#cp-local .local-notice select:is(#invite-slot,#room-team,#room-seat,#room-source,#room-target,#room-lost) {
+  appearance:none;padding-right:1.75em;background-image:linear-gradient(45deg,transparent 49%,#d7cfc3 50% 68%,transparent 69%),linear-gradient(-45deg,transparent 49%,#d7cfc3 50% 68%,transparent 69%);
+  background-size:7px 8px;background-position:right 15px center,right 10px center;background-repeat:no-repeat;
+}
+#cp-local .local-notice select:disabled {opacity:1;color:var(--bone-dim)}
+@media(min-width:850px){
+  #cp-local.private-match .local-notice.custom-room.room-open:has(#private-panel:not([hidden])>section:not([hidden])) {
+    width:min(95vw,62em);grid-template-columns:1.26fr 1fr;
+  }
+}
+@media(max-width:540px){
+  #cp-local .custom-room #room-roster>div:has(.room-signal:not([hidden])) {grid-template-columns:3em minmax(0,1fr) auto;gap:.1em .45em}
+  #cp-local .custom-room #room-roster>div:has(.room-signal:not([hidden])) .room-status{grid-column:3;grid-row:1}
+  #cp-local .custom-room .room-signal {grid-column:2/-1;text-align:left;grid-row:2}
+}
+
+#cp-local #slot-picker{grid-template-columns:1fr auto;align-items:center}
+#cp-local #slot-picker #invite-slot{grid-column:1/-1}
+#cp-local #next-invite{font:650 .95rem var(--f-label);padding:.1em 0}
+#cp-local #next-invite:hover{text-decoration:underline}
+
+/* Host actions must remain above the round HUD at laptop height. */
+#cp-local.private-match .local-notice{z-index:5}
+#cp-local .local-notice:not([hidden])~.local-playing :is(.cp-match-score,.cp-match-status,.local-network,#private-menu){display:none!important}
+#cp-local #room-links{display:grid}
+#cp-local #room-links>div span{color:inherit}
+#cp-local .custom-room #room-seat:disabled{background-image:none}
+@media(min-width:850px) and (max-height:770px){
+  #cp-local.private-match .local-notice.custom-room.room-open:has(#private-panel:not([hidden])>section:not([hidden])),
+  #cp-local.private-match .local-notice.custom-room{padding-block:.95em;gap:.4em 2em}
+  #cp-local .custom-room #room-roster{margin:.65em 0;gap:.12em}
+  #cp-local .custom-room #room-roster>div{min-height:1.94em;padding-block:.22em}
+  #cp-local .custom-room #room-links>div{padding-block:.27em}
+}

@@ -46,8 +46,8 @@ self.onmessage=async({data:{type,allowDirect,id,info,side,features,body,list}})=
     const result=await api(body,false,stats);
     const decoded=result.data ? await link.open(result.data,result.seq) : [];
     delete result.data;
-    postMessage({id,result,decoded,bytes:stats.relayBytes});
+    postMessage({id,result,decoded,bytes:stats.relayBytes,uploaded:stats.relayUploaded});
   }catch(error){
-    postMessage({id,failed:true,status:error.status,bytes:stats.relayBytes});
+    postMessage({id,failed:true,status:error.status,bytes:stats.relayBytes,uploaded:stats.relayUploaded});
   }
 };

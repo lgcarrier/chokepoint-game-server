@@ -62,3 +62,42 @@ test('A stalled guest renewal cannot block the host or invalidate another slot',
   assert.deepEqual(packets,[next]);
   assert.deepEqual(failures,[]);
 });
+
+test('the latest seat registration wins, expires on the original clock and retires a lost mailbox',async t=>{
+  const prior=globalThis.Worker;
+  globalThis.Worker=class {terminate(){}};
+  t.after(()=>{if(prior===undefined)delete globalThis.Worker;else globalThis.Worker=prior});
+  t.mock.method(Channel.prototype,'start',()=>{});
+  let time=100;
+  t.mock.method(performance,'now',()=>time);
+  const a=Promise.withResolvers(),b=Promise.withResolvers(),packets=[],requests=[];
+  const key=n=>Buffer.alloc(32,n).toString('base64url');
+  t.mock.method(globalThis,'fetch',async(path,{body})=>{
+    const {invite}=JSON.parse(body);
+    requests.push(invite);
+    return invite===key(1)?a.promise:b.promise;
+  });
+  const room=new BrowserRoom({deliver:p=>packets.push(p),reject:assert.fail,closed:assert.fail},false);
+  const emit=packet=>room.worker.onmessage({data:{id:'host',type:'message',packet}});
+  const issue=n=>emit({type:'invite',slot:2,invite:key(n),expiresInMs:3000});
+  emit({type:'welcome',room:randomUUID(),format:{ops:2,mrc:2,bots:true},invites:[]});
+  await nextTurn();
+  packets.length=0;
+  issue(1);
+  await nextTurn();
+  time=150;
+  issue(2);
+  issue(3);
+  time=250;
+  a.resolve(Response.json({}));
+  await nextTurn();
+  assert.equal(packets.length,0);
+  assert.deepEqual(requests,[key(1),key(3)]);
+  time=550;
+  b.resolve(Response.json({}));
+  await nextTurn();
+  assert.deepEqual(packets.splice(0),[{type:'invite',slot:2,invite:key(3),expiresInMs:2600}]);
+  time+=61_000;
+  await room.channels.get('guest2').poll();
+  assert.deepEqual(packets,[{type:'invite',slot:2,failed:true}]);
+});
