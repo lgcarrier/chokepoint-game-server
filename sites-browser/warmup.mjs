@@ -2,8 +2,9 @@
 // can claim a single-use link. Do not print navigation errors or tokens.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
+import {previewOrigin} from './preview-proxy.mjs';
 
-const origin='http://127.0.0.1:19780';
+const origin=previewOrigin(); // CHOKEPOINT_PREVIEW_PORT selects a local release.
 const browser=await chromium.launch(process.env.CHROME_EXECUTABLE ?
   {executablePath:process.env.CHROME_EXECUTABLE} : {channel:'chrome'});
 let stage='host';

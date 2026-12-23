@@ -1,8 +1,10 @@
-// Local by default. CHOKEPOINT_URL must be the multiplayer site root.
+// Local by default. Set CHOKEPOINT_PREVIEW_PORT to change the local port.
+// CHOKEPOINT_URL must be the multiplayer site root.
 //   node sites-browser/integration.mjs [--mode coop|versus]
 // CHOKEPOINT_DIRECT=1 verifies direct recovery. CHOKEPOINT_RELAY_ONLY=1
-// tests a 15 s disconnection. Both add 35 ms per /wire request and response
-// by default. Override that one-way delay with CHOKEPOINT_WIRE_DELAY_MS.
+// tests a 15 s disconnection. On loopback both add 35 ms per /wire request
+// and response, including Worker traffic. Set CHOKEPOINT_WIRE_DELAY_MS to
+// override it. A signed-in remote run always uses the real network.
 //
 // Programmatic use:
 //   await runIntegration({url, modes:['coop','versus'],
@@ -18,6 +20,7 @@ import {ok as check} from 'node:assert/strict';
 import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {chromium} from 'playwright';
+import {previewOrigin,startWireProxy} from './preview-proxy.mjs';
 
 const navigation={waitUntil:'domcontentloaded',timeout:120000};
 const independent=(browser,options)=>browser.newContext(options);
@@ -155,27 +158,14 @@ async function exercise(page,key) {
   } finally { await page.keyboard.up(key); }
 }
 
-// Inject delay only on the Sites mailbox. This leaves asset loading, the
-// caller's origin-scoped credentials, WebRTC and pagehide keepalives alone.
-function delayWire(ms) {
-  const fetchNow=window.fetch.bind(window);
-  const delay=()=>new Promise(resolve=>setTimeout(resolve,ms));
-  window.fetch=async(input,init)=>{
-    const request=input instanceof Request;
-    const url=new URL(request?input.url:input,location.href);
-    if (url.origin!==location.origin || url.pathname!=='/wire' || init?.keepalive || (request && input.keepalive))
-      return fetchNow(input,init);
-    await delay();
-    const response=await fetchNow(input,init);
-    await delay();
-    return response;
-  };
-}
-
 async function waitForRoute(host,guest,expected) {
   await Promise.all([host,guest].map((page,i)=>page.waitForFunction(({expected,field})=>{
     const m=window.__localMatch;
-    return m.connection==='playing' && expected.includes(m.network[field]);
+    const network=m.network;
+    // Both sides must see an actual successful echo. A channel opening
+    // without returning a probe would otherwise pass the direct test.
+    const pulse=expected.length!==1 || expected[0]!=='Direct' || network.probes>network.missedProbes;
+    return m.connection==='playing' && expected.includes(network[field]) && pulse;
   },{expected,field:i?'route':'peerRoute'},{timeout:25000})));
 }
 
@@ -225,10 +215,9 @@ async function endMatch(page) {
   await cancel.click({timeout:5000});
 }
 
-async function play(browser,createContext,origin,mode) {
+async function play(browser,createContext,origin,mode,wireDelayMs) {
   const direct=process.env.CHOKEPOINT_DIRECT==='1',relayOnly=process.env.CHOKEPOINT_RELAY_ONLY==='1';
-  const wireDelayMs=Number(process.env.CHOKEPOINT_WIRE_DELAY_MS ?? (direct || relayOnly ? 35 : 0));
-  check(!(direct && relayOnly) && Number.isSafeInteger(wireDelayMs) && wireDelayMs>=0);
+  check(!(direct && relayOnly));
   const expected=relayOnly?['Sites']:direct?['Direct']:['Direct','Sites'];
   const contexts=new Set();
   const lang=mode==='coop'?'en':'fr';
@@ -239,7 +228,6 @@ async function play(browser,createContext,origin,mode) {
     const context=await createContext(browser,options,{origin,role,mode});
     check(!contexts.has(context));
     contexts.add(context);
-    if(wireDelayMs) await context.addInitScript(delayWire,wireDelayMs);
     if (relayOnly) await context.addInitScript(()=>{
       const Base=globalThis.RTCPeerConnection;
       globalThis.createdPeers=0;
@@ -270,6 +258,11 @@ async function play(browser,createContext,origin,mode) {
     check(await host.locator('#room-ready').innerText()===(lang==='fr'?'Prêt':'Ready'));
     const field=host.locator('#invite-link');
     await field.waitFor({state:'visible'});
+    const awake=host.locator('#room-awake input');
+    if(await host.evaluate(()=>!!navigator.wakeLock)){
+      check(await awake.isVisible() && !await awake.isChecked());
+      check((await host.locator('#room-awake').innerText()).includes(lang==='fr'?'Garder':'Keep'));
+    }
     const invite=new URL(await field.inputValue());
     check(invite.origin===origin && !invite.username && !invite.password && !invite.search);
     check(invite.pathname==='/invite/'+mode+'/'+waiting.room && invite.hash.length>1);
@@ -277,6 +270,7 @@ async function play(browser,createContext,origin,mode) {
     await guest.goto(invite.href,navigation);
     const admitted=await ready(guest,'guest',guestSeat,'waiting',mode);
     check(admitted.room===waiting.room && admitted.build===waiting.build);
+    check(await guest.locator('#room-awake input').isHidden());
     stage='nicknames and team swaps';
     await checkLobby(host,guest,mode);
     stage='ready and cancelled countdown';
@@ -297,6 +291,13 @@ async function play(browser,createContext,origin,mode) {
     await waitForRoute(host,guest,expected);
     await guest.waitForFunction(names=>names.some(name=>
       document.querySelector('.local-network')?.textContent.includes(name)),expected);
+    await guest.waitForFunction(()=>{
+      const m=document.querySelector('.local-network');
+      const direct=window.__localMatch.network.route==='Direct';
+      return !m.hidden && m.textContent.includes('p50 / p95') &&
+        (direct ? /Missed probes|Sondes perdues/ : /Relay errors|Erreurs du relais/).test(m.textContent) &&
+        document.querySelector('.local-label .path[data-signal]');
+    });
     const path=await guest.evaluate(()=>window.__localMatch.network.route);
     check(expected.includes(path));
     await guest.keyboard.press('F2');
@@ -307,6 +308,10 @@ async function play(browser,createContext,origin,mode) {
       for (const page of [host,guest]) check(await page.evaluate(()=>window.createdPeers===0));
     }
     if (direct) {
+      Object.assign(metrics,await guest.evaluate(()=>{
+        const {probes,missedProbes}=window.__localMatch.network;
+        return {probes,missedProbes};
+      }));
       stage='direct connection loss and automatic fallback';
       const lostAt=performance.now();
       const before=await guest.evaluate(()=>{
@@ -381,21 +386,29 @@ async function play(browser,createContext,origin,mode) {
 }
 
 export async function runIntegration({
-  url=process.env.CHOKEPOINT_URL || 'http://127.0.0.1:19780/',
+  url=process.env.CHOKEPOINT_URL || previewOrigin(),
   modes=['coop','versus'],createContext=independent,
 }={}) {
   let target;
   try { target=new URL(url); } catch { throw Error('Expected a valid site root'); }
   check(!target.username && !target.password && !target.search && !target.hash && target.pathname==='/');
-  check(target.protocol==='https:' || (target.protocol==='http:' && ['127.0.0.1','localhost','[::1]'].includes(target.hostname)));
+  const local=target.protocol==='http:' && ['127.0.0.1','localhost','[::1]'].includes(target.hostname);
+  check(target.protocol==='https:' || local);
+  const forced=process.env.CHOKEPOINT_DIRECT==='1' || process.env.CHOKEPOINT_RELAY_ONLY==='1';
+  const wireDelayMs=Number(process.env.CHOKEPOINT_WIRE_DELAY_MS ?? (local && forced ? 35 : 0));
+  check(Number.isSafeInteger(wireDelayMs) && wireDelayMs>=0);
+  check(local || !wireDelayMs,'Simulated latency requires a loopback preview');
   check(Array.isArray(modes) && modes.length && modes.every(m=>['coop','versus'].includes(m)));
   const browser=await chromium.launch(process.env.CHROME_EXECUTABLE ?
     {executablePath:process.env.CHROME_EXECUTABLE} : {channel:process.env.CHROME_CHANNEL || 'chrome'});
+  let proxy;
   try {
+    if (wireDelayMs) proxy=await startWireProxy({port:target.port||80,delay:wireDelayMs});
+    const origin=proxy?.origin??target.origin;
     const results=[];
-    for (const mode of modes) results.push(await play(browser,createContext,target.origin,mode));
+    for (const mode of modes) results.push(await play(browser,createContext,origin,mode,wireDelayMs));
     return results;
-  } finally { await browser.close(); }
+  } finally { proxy?.close();await browser.close(); }
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {

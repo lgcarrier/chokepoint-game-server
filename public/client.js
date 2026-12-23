@@ -143,6 +143,15 @@ function write(node, text) {
 const meter=el('.local-network');
 let meterAt=0,frames=0,lastStateAt=0;
 let routeLabel,routeAt=0;
+function connectionHealth(info,gap) {
+  const direct=info.peerRoute==='Direct' || info.route==='Direct';
+  const missed=direct ? info.missedProbes : info.recentFailures;
+  const attempts=direct ? info.probes : info.recentRequests;
+  const rate=attempts ? missed/attempts : undefined;
+  const slow=gap>400 || info.rttMs>180 || info.jitterMs>70 || (attempts>=5 && rate>.05);
+  const loss=direct?t('Missed probes','Sondes perdues'):t('Relay errors','Erreurs du relais');
+  return {slow,label:loss+'  '+(attempts ? missed+'/'+attempts+' ('+Math.round(100*rate)+'%)':'–')};
+}
 function updateNetwork(now) {
   if (roomUI && now-routeAt>=1000 && connection==='playing') {
     routeAt=now;
@@ -150,7 +159,9 @@ function updateNetwork(now) {
     const stalled=now-lastStateAt>1200;
     const lag=Number.isFinite(info.rttMs) ? ' '+Math.round(info.rttMs)+' ms' : '';
     write(routeLabel,stalled ? t('Waiting for update…','En attente de données…') : roomUI.pathText(info)+lag);
-    routeLabel.classList.toggle('slow',stalled || info.rttMs>180);
+    const health=connectionHealth(info,now-lastStateAt);
+    routeLabel.classList.toggle('slow',health.slow);
+    routeLabel.dataset.signal=stalled ? 'waiting' : health.slow ? 'weak' : 'ok';
   }
   if (meter.hidden || !state || document.hidden || connection!=='playing') return;
   frames++;
@@ -163,6 +174,9 @@ function updateNetwork(now) {
   const rtt=info?.rttMs ?? state.latencyMs;
   const delay=Number.isFinite(rtt) ? ' · '+fmt(rtt)+' ms RTT' : '';
   const detail=info ? '\n'+t('Jitter','Gigue')+'  '+fmt(info.jitterMs)+' ms · Sites '+fmt(info.relayBytes/1024)+' KiB'+
+    '\n'+connectionHealth(info,gap).label+' · 30 s'+
+    (Number.isFinite(info.inputMedianMs)?'\n'+t('Input ACK','Commandes confirmées')+
+      '  '+fmt(info.inputMedianMs)+' / '+fmt(info.inputP95Ms)+' ms (p50 / p95)':'')+
     (info.relayUnavailable?'\n'+t('Relay unavailable · Stay connected','Relais indisponible · Gardez la connexion'):'') : '';
   meter.classList.toggle('delayed',gap>250 || rtt>180 || p99>1000/60 || (hz>0 && hz<55));
   write(meter,fmt(frames*1000/(now-meterAt))+' FPS'+(info ? ' · '+roomUI.pathText(info) : '')+delay+detail+
@@ -524,7 +538,9 @@ document.addEventListener('pointerlockchange',()=>{
 document.addEventListener('visibilitychange',()=>{
   frames=0; meterAt=performance.now();
   if (document.hidden) {closeShop();release();}
+  else socket?.wake?.();
 });
+if (sites) window.addEventListener('online',()=>socket?.wake?.());
 
 function snapshot(packet) {
   lastStateAt=performance.now();
@@ -554,7 +570,7 @@ function snapshot(packet) {
     prediction.reset();
   }
   if (document.hidden) prediction.reset();
-  else if (me?.alive) prediction.reconcile(packet,me);
+  else if (me?.alive) prediction.reconcile(packet,me,sites);
   view.apply(packet,seat);
   session?.state(packet);
   if (packet.status === 'waiting') {

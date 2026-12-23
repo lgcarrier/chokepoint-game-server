@@ -3,7 +3,7 @@
 // ticks the rules, decides hits, or changes the authoritative input frame.
 import {createObserver} from './observer.js';
 
-const clamp = x => Math.max(0, Math.min(1, x));
+const clamp = (x, lo=0, hi=1) => Math.max(lo, Math.min(hi, x));
 const lerp = (a, b, t) => a + (b - a) * t;
 const angle = (a, b, t) => a + Math.atan2(Math.sin(b-a), Math.cos(b-a)) * t;
 
@@ -236,6 +236,80 @@ function createEffects(game, createGrenadeSimulation, exposure) {
   return {reset, ingest, render, occludes};
 }
 
+// Interpolate only known poses. The render tick sent with each input must
+// describe the scene the player last saw, including on a burst of snapshots.
+export function createRemoteMotion(tuckHeight) {
+  const tracks=new Map();
+  const ticksPerMs=60/1000;
+  let tick, arrival, lastDraw, viewTick, fromTick, duration, start, jitter=0;
+
+  function begin(next,now,fresh) {
+    const gap=next-tick;
+    if (fresh || tick===undefined || gap<=0 || next-viewTick>15) {
+      tracks.clear();
+      fromTick=viewTick=next;
+      duration=jitter=0;
+      lastDraw=now;
+    } else {
+      // Estimate arrival jitter in simulation ticks. A small reserve (up
+      // to two ticks) helps cover late packets. Do not accumulate delay or
+      // accelerate a whole burst into one 50 ms snapshot interval.
+      const deviation=Math.abs((now-arrival)*ticksPerMs-gap);
+      jitter+=.25*(Math.min(3,deviation)-jitter);
+      const target=Math.max(gap,3+Math.min(2,jitter));
+      const span=next-viewTick;
+      const rate=clamp(1+(span-target)/5,.5,1.4);
+      fromTick=viewTick;
+      start=lastDraw;
+      duration=span/(rate*ticksPerMs);
+    }
+    tick=next;
+    arrival=now;
+  }
+
+  // Call before assigning the received pose to the stable renderer actor.
+  function track(actor,player) {
+    if (!duration || !actor.alive || !actor.position || !player?.alive || player.hidden) {
+      tracks.delete(actor);
+      return;
+    }
+    let path=tracks.get(actor);
+    if (!path || path.drawn) {
+      path={
+        from:actor.position,eyeY:actor.position.y+actor.presentationEyeHeight,
+        yaw:actor.yaw,pitch:actor.pitch,
+        airborne:actor.networkHuman && !actor.onGround,crouching:actor.crouching,
+      };
+      tracks.set(actor,path);
+    }
+    // A second snapshot before a draw replaces only the destination. Keep
+    // the last displayed feet, eye and stance together as the source.
+    path.drawn=false;
+    path.to=player;
+    path.tuck=path.airborne && player.human && !player.onGround
+      ? (Number(player.crouching)-Number(path.crouching))*tuckHeight : 0;
+  }
+
+  function draw(now) {
+    lastDraw=now;
+    const progress=duration ? clamp((now-start)/duration) : 1;
+    viewTick=lerp(fromTick,tick,progress);
+    for (const [actor,path] of tracks) {
+      const {from,tuck,eyeY,yaw,pitch,to}=path;
+      const p=to.position;
+      actor.position={x:lerp(from.x,p.x,progress),y:lerp(from.y+tuck,p.y,progress),z:lerp(from.z,p.z,progress)};
+      // Midair tuck moves the feet instantly. Interpolate the underlying
+      // jump and the observer's eye in world space separately.
+      if (to.human) actor.presentationEyeHeight=lerp(eyeY,p.y+to.presentationEyeHeight,progress)-actor.position.y;
+      actor.yaw=angle(yaw,to.yaw,progress);
+      actor.pitch=lerp(pitch,to.pitch ?? 0,progress);
+      path.drawn=true;
+    }
+  }
+
+  return {begin,track,draw,get viewTick(){return viewTick;}};
+}
+
 export async function createView(playing,config,menuOpen) {
   const game = await ready();
   const rules = await import('/engine/combat/firearms.js');
@@ -246,7 +320,7 @@ export async function createView(playing,config,menuOpen) {
   const observer=createObserver(playing,game,window.__spectator);
   const state = game.matchRounds.state;
   const roster = new Map(state.players.map(p => [p.id, p]));
-  let current, local, received, interval, fromTick, viewTick;
+  let current, local, received, interval;
   // The renderer marks every actor as a spectator target. Keep controller
   // flags in a separate radar view so the native team sight rules still
   // distinguish humans from bots without driving an offline player.
@@ -274,7 +348,7 @@ export async function createView(playing,config,menuOpen) {
     crates:game.level.crates, sites:game.level.layout.sites,
   },visible,eye);
   playing.querySelector('.match-navigation').prepend(radar.element);
-  const tracks = [];
+  const remote=createRemoteMotion(window.CZ.movement.tuck);
   state.events = [];
 
   function apply(snapshot, seat) {
@@ -289,10 +363,8 @@ export async function createView(playing,config,menuOpen) {
       state.events.length = 0;
     }
     interval = fresh ? 0 : (snapshot.tick - current.tick) / 60;
-    // Describe the interpolated scene actually displayed at input time.
-    fromTick = fresh ? snapshot.tick : viewTick;
-    if (fresh) viewTick = snapshot.tick;
     received = performance.now();
+    remote.begin(snapshot.tick,received,fresh);
     current = snapshot;
     for (const key of ['phase','round','elapsed','roundElapsed','remaining','freezeRemaining','score','winner','reason']) {
       state[key] = snapshot[key];
@@ -302,25 +374,16 @@ export async function createView(playing,config,menuOpen) {
     state.drops = snapshot.drops.map(drop => state.drops.find(old => old.item === drop.item &&
       old.position.x === drop.position.x && old.position.y === drop.position.y &&
       old.position.z === drop.position.z && old.ammo?.silenced === drop.ammo?.silenced) ?? drop);
-    tracks.length = 0;
     for (const player of snapshot.players) {
       const actor = roster.get(player.id);
       radarPlayers.get(player.id).human=player.human;
+      remote.track(actor,player.id===seat ? null : player);
       // Scoreboard-only rows have no usable pose. Discard the last render
       // state so a reveal can never interpolate across the hidden interval.
       if (player.hidden) {
         Object.assign(actor,{team:player.team,human:false,networkHuman:false,alive:false,position:null,
           observation:undefined,weapon:null,ammo:{},networkShot:undefined});
         continue;
-      }
-      if (player.id!==seat && !fresh && player.alive && actor.alive) {
-        // A midair tuck moves the feet instantly with the sprite. Interpolate
-        // the underlying jump and the observer's eye in world space separately.
-        const from=actor.position;
-        const eyeY=from.y+actor.presentationEyeHeight;
-        const tuck=actor.networkHuman && player.human && !actor.onGround && !player.onGround
-          ? (Number(player.crouching)-Number(actor.crouching))*window.CZ.movement.tuck : 0;
-        tracks.push({actor, from, tuck, eyeY, yaw:actor.yaw, pitch:actor.pitch, to:player});
       }
       // The game reserves its "human" flag for a native browser controller.
       // All FPV and world actors here must follow the spectator path.
@@ -352,15 +415,9 @@ export async function createView(playing,config,menuOpen) {
   function render(dt, look, predicted, aimHeld) {
     if (!current || document.hidden) return;
     if (game.game.state === 'paused') game.game.resume();
-    const progress = interval ? clamp((performance.now() - received) / (1000 * interval)) : 1;
-    viewTick = lerp(fromTick,current.tick,progress);
-    for (const {actor,from,tuck,eyeY,yaw,pitch,to} of tracks) {
-      const p = to.position;
-      actor.position = {x:lerp(from.x,p.x,progress), y:lerp(from.y+tuck,p.y,progress), z:lerp(from.z,p.z,progress)};
-      if (to.human) actor.presentationEyeHeight=lerp(eyeY,p.y+to.presentationEyeHeight,progress)-actor.position.y;
-      actor.yaw = angle(yaw,to.yaw,progress);
-      actor.pitch = lerp(pitch,to.pitch ?? 0,progress);
-    }
+    const clock=performance.now();
+    const progress = interval ? clamp((clock - received) / (1000 * interval)) : 1;
+    remote.draw(clock);
     if (local?.alive && predicted) Object.assign(local,predicted);
     if (local?.alive && look) {
       local.yaw = look.yaw ?? local.yaw;
@@ -378,5 +435,5 @@ export async function createView(playing,config,menuOpen) {
     feedback.update(match,focused ? fpv : null,!weaponView.aimed && !fpv?.scopeLevel);
   }
 
-  return {apply,render,radar,observer,weaponView,get viewTick() { return viewTick; }};
+  return {apply,render,radar,observer,weaponView,get viewTick() { return remote.viewTick; }};
 }

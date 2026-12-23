@@ -1,5 +1,8 @@
 // One match per host tab. Only this adapter knows how the private Sites
 // mailbox works. The game and renderer continue to speak the Phase 7 protocol.
+import {ExchangeWindow, InputClock} from './quality.js';
+import {openDirect,serveDirect} from './direct.js';
+
 const encode=new TextEncoder(),decode=new TextDecoder();
 function b64(bytes) {
   let s='';
@@ -9,11 +12,11 @@ function b64(bytes) {
 const un64=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
 const secret=()=>b64(crypto.getRandomValues(new Uint8Array(32)));
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function api(body,keepalive=false,meter){
+export async function api(body,keepalive=false,meter){
   const payload=JSON.stringify(body);
   if(meter){meter.relayRequests++;meter.relayBytes+=payload.length}
   const response=await fetch('/wire',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:payload,cache:'no-store',credentials:'same-origin',redirect:'error',
+    body:payload,cache:'no-store',priority:'high',credentials:'same-origin',redirect:'error',
     signal:AbortSignal.timeout(6000),keepalive});
   const raw=await response.text();
   if(meter)meter.relayBytes+=raw.length;
@@ -32,10 +35,10 @@ async function register(info){
 // A fourth field on admission tuples lets older clients retain the original
 // JSON format. Only gameplay batches can be compressed, never credentials,
 // SDP, lobby or other control packets. Bound expansion even after decryption.
-const COMPACT=1, DEFLATE=2, RTC=4;
+const COMPACT=1, DEFLATE=2, RTC=4, PULSE=8;
 const capabilities=allowDirect=>COMPACT |
   (globalThis.CompressionStream && globalThis.DecompressionStream ? DEFLATE : 0) |
-  (allowDirect && globalThis.RTCPeerConnection ? RTC : 0);
+  (allowDirect ? RTC|PULSE : 0);
 const admission=new Set(['join','watch','resume','welcome']);
 const compressible=new Set(['state','cues','input','pong']);
 const batchLimit=45_000;
@@ -65,25 +68,91 @@ function sameHold(a,b){
     (!a.fire && (key==='yaw'||key==='pitch')));
 }
 
+// Expedite edges even when the next regular poll is still in the future.
+// A held trigger with changing aim is still a continuous input.
+const buttons=['fire','jump','crouch','reload','secondary','ads','grenade','interact','walk','forward','right'];
+function changed(previous,current) {
+  return !!(current.buy || current.drop || current.weapon) ||
+    buttons.some(key=>(current[key]||false)!==(previous?.[key]||false));
+}
+
+// A separate Worker handles HTTP, compression and packet protection while
+// the main thread is drawing the game. It owns no seats or input authority.
+// One per link, and at most four outstanding exchanges on each link.
+class RelayIO {
+  constructor(info,side,disabled) {
+    const worker=this.worker=new Worker('/local/relay-worker.js',{type:'module',name:'Frimas network'});
+    this.jobs=new Map();
+    this.serial=0;
+    worker.onerror=event=>{
+      event.preventDefault();
+      disabled();
+      this.close();
+    };
+    worker.onmessage=({data})=>{
+      const job=this.jobs.get(data.id);
+      if(!job)return;
+      this.jobs.delete(data.id);
+      clearTimeout(job.timer);
+      job.stats.relayBytes+=data.bytes;
+      if(data.failed)job.reject(Object.assign(Error('Relay exchange'),{status:data.status}));
+      else job.resolve(data);
+    };
+    worker.postMessage({info,side});
+  }
+  run(body,list,features,stats) {
+    const id=++this.serial;
+    stats.relayRequests++;
+    return new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>{
+        this.jobs.delete(id);
+        reject(Error('Relay timeout'));
+      },7000);
+      this.jobs.set(id,{timer,stats,resolve,reject});
+      this.worker.postMessage({id,body,list,features});
+    });
+  }
+  close(){
+    this.worker.terminate();
+    for(const job of this.jobs.values()){
+      clearTimeout(job.timer);
+      job.reject(Error('Relay closed'));
+    }
+    this.jobs.clear();
+  }
+}
+
 // Each direction overwrites only its own latest batch. Acknowledgements
 // travel with the next batch. Nonce and channel metadata bind ciphertext to
 // one direction. The temporary D1 rows hold no plaintext gameplay packets.
 export class Channel {
-  constructor({role,room,key,invite,allowDirect=true},side,onpacket,onlost){
+  constructor({role,room,key,invite,allowDirect=true,rtc},side,onpacket,onlost){
     this.meta={role,room,key}; this.invite=invite;
     this.side=side; this.host=side==='host'; this.onpacket=onpacket; this.onlost=onlost;
     this.lastSeen=this.lastSuccess=this.lastLease=performance.now();
     this.seq=Date.now()*1000;this.read=0;this.pending=[];this.count=0;this.next=0;
-    this.allowDirect=allowDirect;this.features=0;this.generation=0;this.attempts=0;
+    this.rtc=allowDirect && (rtc ?? (globalThis.RTCPeerConnection && openDirect));
+    this.features=0;this.generation=0;this.attempts=0;
     this.leaseRetryAt=0;
+    this.exchanges=new ExchangeWindow();
+    this.lastDispatch=-Infinity;
+    this.failures=0;this.retryRelayAt=0;
     this.stats={relayUnavailable:false,relayRequests:0,relayBytes:0,relayFailures:0,relayProbes:0,
       directDrops:0,directReconnects:0,coalescedStates:0,coalescedInputs:0};
     this.crypt=crypto.subtle.importKey('raw',un64(invite),'AES-GCM',false,['encrypt','decrypt']);
   }
-  start(){this.timer=setInterval(()=>this.poll(),12);void this.poll()}
+  start(){
+    if(globalThis.document && globalThis.Worker){
+      try{this.io=new RelayIO({...this.meta,invite:this.invite},this.side,()=>{this.io=null})}
+      catch{/* Keep the in-page relay if module workers are unavailable. */}
+    }
+    this.timer=setInterval(()=>this.poll(),12);
+    void this.poll();
+  }
   diagnostics(){
     const recent=this.peerId && performance.now()-this.measuredAt<3000;
-    return {...this.stats,peerRoute:this.peerId?(this.direct?'Direct':'Sites'):undefined,
+    const now=performance.now();
+    return {...this.stats,...this.exchanges.read(now),...this.probes,peerRoute:this.peerId?(this.direct?'Direct':'Sites'):undefined,
       rttMs:recent?Math.round(this.rtt):undefined,
       jitterMs:recent && this.jitter!==undefined?Math.round(this.jitter):undefined};
   }
@@ -166,18 +235,35 @@ export class Channel {
       }else i++;
     }
     if(sum>batchLimit || this.pending.length>128)return this.stop(true);
-    // Skip the polling interval on a direct link, at admission and for
-    // control changes. Batch synchronous bursts in a single microtask.
-    if(this.timer && (this.direct || !compressible.has(packet?.type))){
-      this.next=0;
-      queueMicrotask(()=>this.poll());
+    if(packet?.type==='state')this.playing=packet.status==='playing';
+    const input=packet?.type==='input';
+    const edge=input && changed(this.previousInput,packet.input);
+    if(input){
+      const cmd=packet.input;
+      if(cmd.fire || cmd.ads || cmd.interact || cmd.grenade ||
+         cmd.yaw!==this.previousInput?.yaw || cmd.pitch!==this.previousInput?.pitch){
+        this.trackingUntil=performance.now()+150;
+      }
+      this.previousInput=cmd;
     }
+    // Worker snapshots drive the host exchange even when a background
+    // tab's timers are throttled. Keep only one flush queued per turn.
+    const control=!compressible.has(packet?.type);
+    if(this.direct || control)this.next=0;
+    else if(packet?.type==='state' || edge || packet?.type==='pong')
+      this.next=Math.min(this.next,this.lastDispatch+(edge ? 10:18));
+    this.flush();
+  }
+  flush() {
+    if(!this.timer || this.flushing || this.dead || performance.now()<this.next)return;
+    this.flushing=true;
+    queueMicrotask(()=>{this.flushing=false;void this.poll()});
   }
   batch(seq){
     return this.pending.map(item=>{
       item.seq??=seq;
       const tuple=[item.seq,item.id,item.packet];
-      if(admission.has(item.packet?.type))tuple.push(capabilities(this.allowDirect));
+      if(admission.has(item.packet?.type))tuple.push(capabilities(this.rtc));
       return tuple;
     });
   }
@@ -193,11 +279,14 @@ export class Channel {
   leave(){
     this.disconnectRTC();
     this.features=0;
+    this.previousInput=undefined;
+    this.playing=false;
     this.peerId=null;
   }
   disconnectRTC(retry=false){
     const old=this.pc;
     if(this.direct && retry)this.stats.directDrops++;
+    this.probes=undefined;
     this.pc=null;this.direct=null;this.retryAt=0;this.next=0;
     this.clearSamples();
     clearTimeout(this.rtcTimer);
@@ -207,81 +296,59 @@ export class Channel {
       this.retryAt=performance.now()+Math.min(30_000,2500*2**Math.min(4,this.attempts++));
     }
   }
-  async negotiate(id,offer,generation){
-    if(this.dead || !this.allowDirect || id!==this.peerId || !globalThis.RTCPeerConnection ||
-        (this.features && !(this.features & RTC)) || !!offer===this.host)return;
-    if(this.host && this.pc)return;
+  negotiate(id,offer,generation){
+    if(this.dead || !this.rtc || id!==this.peerId || (this.features && !(this.features & RTC)) ||
+        !!offer===this.host || (this.host && this.pc))return;
     if(this.pc)this.disconnectRTC();
     this.retryAt=0;
     this.generation=this.host?this.generation+1:generation;
     let pc;
     const fail=()=>{if(this.pc===pc)this.disconnectRTC(true)};
-    try{
-      pc=this.pc=new RTCPeerConnection({iceServers:[]});
-      this.rtcTimer=setTimeout(fail,9000);
-      pc.onconnectionstatechange=()=>{
-        if(['failed','closed','disconnected'].includes(pc.connectionState))fail();
-      };
-      const accept=dc=>{
-        if(dc.label!=='frimas'||this.pc!==pc || this.direct){dc.close();return}
-        dc.onopen=()=>{
-          if(this.pc!==pc || this.direct){dc.close();return}
-          clearTimeout(this.rtcTimer);
-          this.direct=dc;this.lastDirect=performance.now();this.next=0;
-          if(this.hadDirect)this.stats.directReconnects++;
-          this.hadDirect=true;this.attempts=0;
-          this.clearSamples();
-          void this.poll();
-        };
-        dc.onerror=dc.onclose=fail;
-        dc.onmessage=e=>{
-          if(this.direct!==dc || typeof e.data!=='string'||e.data.length>65000)return;
-          try {
-            const msg=JSON.parse(e.data);
-            if(!Number.isSafeInteger(msg.seq)||!Number.isSafeInteger(msg.ack) ||
-               msg.seq<1||msg.ack<0||typeof msg.data!=='string')return;
-            this.lastDirect=performance.now();
-            void this.apply(msg).then(()=>{
-              if(this.direct===dc && msg.ping){this.next=0;void this.poll()}
-            }).catch(fail);
-          } catch {fail()}
-        };
-      };
-      if(this.host)accept(pc.createDataChannel('frimas',{ordered:true}));
-      else {
-        pc.ondatachannel=e=>accept(e.channel);
-        await pc.setRemoteDescription({type:'offer',sdp:offer});
-        if(pc!==this.pc)return;
+    const event=(type,value)=>{
+      if(this.dead || this.pc!==pc)return;
+      if(type==='failed')return fail();
+      if(type==='signal')return this.send(id,{type:'rtc',sdp:value,generation:this.generation});
+      if(type==='probes'){this.probes=value;return}
+      if(type==='open'){
+        clearTimeout(this.rtcTimer);
+        this.direct=pc;this.lastDirect=performance.now();this.next=0;
+        if(this.hadDirect)this.stats.directReconnects++;
+        this.hadDirect=true;this.attempts=0;
+        this.clearSamples();
+        void this.poll();
+        return;
       }
-      const gathered=new Promise(resolve=>{pc.onicecandidate=e=>{if(!e.candidate)resolve()}});
-      await pc.setLocalDescription();
-      await Promise.race([gathered,sleep(1500)]);
-      if(this.dead||pc!==this.pc)return;
-      this.send(id,{type:'rtc',sdp:pc.localDescription.sdp,generation:this.generation});
-    }catch{
-      if(!pc || pc===this.pc)this.disconnectRTC(true);
-    }
+      if(type!=='data' || this.direct!==pc || typeof value!=='string'||value.length>65000)return;
+      try{
+        const msg=JSON.parse(value);
+        if(!Number.isSafeInteger(msg.seq)||!Number.isSafeInteger(msg.ack) ||
+           msg.seq<1||msg.ack<0||typeof msg.data!=='string')return;
+        this.lastDirect=performance.now();
+        void this.apply(msg).then(()=>{
+          if(this.direct===pc && msg.ping){this.next=0;void this.poll()}
+        }).catch(fail);
+      }catch{fail()}
+    };
+    try{
+      pc=this.pc=this.rtc({offer,pulse:!!(this.features & PULSE)},event);
+      this.rtcTimer=setTimeout(fail,9000);
+    }catch{this.disconnectRTC(true)}
   }
   signal(id,{sdp,generation=1}){
     if(id!==this.peerId || !Number.isSafeInteger(generation)||generation<1 ||
        typeof sdp!=='string'||sdp.length>12000||!sdp.startsWith('v=0')||/\nm=(?:video|audio) /.test(sdp))return;
     if(!this.host){
       if(generation>this.generation)void this.negotiate(id,sdp,generation);
-    }else if(this.pc && this.generation===generation && this.pc.signalingState==='have-local-offer'){
-      const pc=this.pc;
-      void pc.setRemoteDescription({type:'answer',sdp}).catch(()=>{
-        if(pc===this.pc)this.disconnectRTC(true);
-      });
-    }
+    }else if(this.pc && this.generation===generation)this.pc.answer(sdp);
   }
-  async apply(result){
+  async apply(result,decoded){
     if(this.dead)return;
     if(result.ack<=this.seq){
       this.sampleAck(result.ack);
       this.pending=this.pending.filter(item=>item.seq===undefined || item.seq>result.ack);
     }
     if(result.seq<=this.read)return;
-    const packets=result.data?await this.open(result.data,result.seq):[];
+    const packets=decoded ?? (result.data?await this.open(result.data,result.seq):[]);
     if(this.dead || result.seq<=this.read)return;
     const last=this.read;
     this.lastSeen=performance.now();this.silent=false;
@@ -298,56 +365,62 @@ export class Channel {
         continue;
       }
       if(!this.host && packet?.type==='state'){
-        this.lastGame=performance.now();
+        this.playing=packet.status==='playing';
         if(events.length)packet.events=events.splice(0).concat(packet.events);
         if(equipment.length)packet.equipment=equipment.splice(0).concat(packet.equipment);
       }
       this.onpacket(id,packet);
       if(this.dead)return;
       if(admission.has(packet?.type) && id===(this.host?this.id:this.peerId)){
-        this.features=Number.isInteger(features)?features&capabilities(this.allowDirect):0;
+        this.features=Number.isInteger(features)?features&capabilities(this.rtc):0;
       }
     }
   }
   async poll(){
     const now=performance.now();
     if(this.dead)return;
-    if(this.direct && (this.direct.readyState!=='open' || now-this.lastDirect>1200 ||
-        this.direct.bufferedAmount>131072))this.disconnectRTC(true);
+    if(this.direct && now-this.lastDirect>1200)this.disconnectRTC(true);
     // A guest returning after sleep may still have a 90-second reservation.
-    // Only the host owns the 60-second mailbox lease. An offline guest
+    // Only host exchanges renew the mailbox lease. An offline guest
     // follows normal reconnect logic until Sites actually denies access.
-    if(this.host && !this.direct && now-this.lastSuccess>60_000)return this.stop(true);
+    if(this.host && !this.direct && now-this.lastSuccess>(this.connected?110_000:60_000))return this.stop(true);
     if(this.connected && now-this.lastSeen>4200 && !this.silent){
       this.silent=true; this.onlost(false);
       if(this.dead)return;
     }
     if(this.retryAt && now>=this.retryAt && !this.silent)void this.negotiate(this.peerId);
-    if(this.count>=4 || now<this.next)return;
+    if(this.count>=4 || now<this.next || (!this.direct && now<this.retryRelayAt))return;
     const idle=this.host && (!this.connected || this.silent || !this.id);
     const fresh=this.pending.at(-1)?.seq===undefined && this.pending.length>0;
     // Read-only discovery while waiting. A normal exchange renews the
     // 60-second host lease every 15 seconds even with no active guest.
     const peek=idle && !fresh && now-this.lastLease<15_000;
     const fast=this.direct;
-    const active=now-this.lastGame<400;
-    if(fresh && compressible.has(this.pending.at(-1).packet?.type))this.lastGame=now;
-    // A host with a stream of full snapshots can use the next one as
-    // the outgoing exchange instead of resending the previous frame.
-    if(!fast && !idle && this.host && !fresh && active && now-this.lastGame<75)return;
-    this.next=now+(fast?200:idle?(this.connected?220:450):fresh||active?36:140);
+    // An idle lobby needs only periodic liveness messages. During play a
+    // snapshot normally arrives every 50 ms. Avoid retransmitting the same
+    // state immediately before the next one, including under timer jitter.
+    if(!fast && !idle && this.host && this.playing && !fresh && now-this.lastDispatch<82)return;
+    // With no new aim or action, a guest can skip a redundant poll.
+    // Presses and releases still wake the channel in send().
+    const cadence=this.host ? 50 : now<this.trackingUntil ? 48 : 72;
+    const interval=fast ? 200 : idle ? (this.connected?260:480) :
+      this.playing ? cadence : fresh ? 110 : 420;
+    this.next=now+interval;
+    this.lastDispatch=now;
     this.count++;
     try{
       const ack=this.read;
       const auth=this.host?{invite:this.invite}:{};
-      let body;
+      let body,batch;
+      const io=!fast && this.io;
       if(peek){
         body={...this.meta,...auth,op:'peek',side:this.side,ack};
         this.stats.relayProbes++;
       }else{
         const seq=++this.seq;
         const list=this.batch(seq);
-        const data=list.length?await this.seal(seq,list,!fast):'';
+        if(io)batch=list;
+        const data=!io && list.length?await this.seal(seq,list,!fast):'';
         if(this.dead)return;
         const time=performance.now();
         const ping=!!this.peerId && (!this.sample || time-this.sample.time>2500) &&
@@ -362,13 +435,22 @@ export class Channel {
         }
         body={...this.meta,...auth,op:'x',side:this.side,seq,ack,data,freshOnly:true};
       }
-      const result=await api(body,false,this.stats);
+      let result,decoded;
+      try{
+        if(io)({result,decoded}=await io.run(body,batch,this.features,this.stats));
+        else result=await api(body,false,this.stats);
+        this.exchanges.record(performance.now(),false);
+      }catch(error){
+        this.exchanges.record(performance.now(),true);
+        throw error;
+      }
       if(this.dead)return;
       this.lastSuccess=performance.now();
+      this.failures=0;this.retryRelayAt=0;
       this.leaseRetryAt=0;this.stats.relayUnavailable=false;
       if(!peek)this.lastLease=this.lastSuccess;
       this.connected ||= result.connected;
-      await this.apply(result);
+      await this.apply(result,decoded);
     }catch(e){
       this.stats.relayFailures++;
       // An expired D1 lease must not kick a healthy direct pair. Never
@@ -378,8 +460,17 @@ export class Channel {
         this.stats.relayUnavailable=true;
         this.leaseRetryAt=performance.now()+(e.status===403?15_000:3000);
       }else if(e.status===403 || e.status===400)this.stop(true);
-      else this.next=performance.now()+350;
-    }finally{this.count--}
+      // One failed request should not stall other successful exchanges.
+      // Back off only for sustained outages, bounded for fast recovery.
+      else if(now>=this.lastSuccess || performance.now()-this.lastSuccess>250){
+        const delay=Math.min(900,30*2**Math.min(5,this.failures++));
+        this.retryRelayAt=performance.now()+delay;
+        this.next=Math.min(this.next,this.retryRelayAt);
+      }
+    }finally{
+      this.count--;
+      if(this.pending.at(-1)?.seq===undefined && this.pending.length)this.flush();
+    }
   }
   async goodbye(id) {
     // Initiate a best-effort departure even if pagehide fires before the
@@ -390,7 +481,7 @@ export class Channel {
   }
   stop(failed=false){
     if(this.dead)return;
-    this.dead=true;clearInterval(this.timer);this.disconnectRTC();
+    this.dead=true;clearInterval(this.timer);this.disconnectRTC();this.io?.close();
     if(failed) this.onlost(true);
   }
   end(){
@@ -399,10 +490,10 @@ export class Channel {
   }
 }
 
-class BrowserRoom {
-  constructor(socket){
+export class BrowserRoom {
+  constructor(socket,allowDirect=new URL(location.href).searchParams.get('relay')!=='1',rtc){
     this.key=secret();this.socket=socket;this.channels=new Map();
-    this.allowDirect=new URL(location.href).searchParams.get('relay')!=='1';
+    this.allowDirect=allowDirect;this.rtc=rtc;
     this.worker=new Worker('/local/frimas-worker.js');
     this.worker.onerror=()=>socket.reject('workerFailed');
     let chain=Promise.resolve();
@@ -434,7 +525,7 @@ class BrowserRoom {
       ch.leave();
       ch.workerId=ch.id=null;
     };
-    const ch=new Channel({...info,allowDirect:this.allowDirect},'host',(id,packet)=>{
+    const ch=new Channel({...info,allowDirect:this.allowDirect,rtc:this.rtc},'host',(id,packet)=>{
       if(!packet){if(id===ch.id)leave();return}
       if(ch.id!==id) {
         if(!['join','resume','watch'].includes(packet.type))return;
@@ -476,26 +567,102 @@ class BrowserRoom {
     if(!this.room && packet.type==='create')this.workerSend('open','host','host');
     this.workerSend('message','host','host',packet);
   }
+  diagnostics(){return this.channels.get('guest')?.diagnostics()}
+  wake(){for(const ch of this.channels.values())wakeLink(ch)}
   shutdown(reason='cancelled'){
     this.worker.terminate();
     for(const role of this.channels.keys())this.retire(role,reason);
   }
 }
 
+// Keep both directions of the host's relay independent of rendering.
+// The host tab still owns the lifetime of the match. If nested workers
+// are unavailable, use the same BrowserRoom in the page before admission.
+class HostProxy {
+  constructor(socket,allowDirect) {
+    this.links=new Set();
+    const worker=this.worker=new Worker('/local/relay-worker.js',{type:'module',name:'Frimas host'});
+    const fallback=()=>{
+      if(this.stopping)return;
+      if(this.started)return socket.reject('workerFailed');
+      this.stopping=true;
+      worker.terminate();
+      socket.owner=new BrowserRoom(socket);
+    };
+    worker.onerror=event=>{event.preventDefault();fallback()};
+    worker.onmessage=({data})=>{
+      if(this.stopping)return;
+      switch(data.type){
+        case 'direct':
+          if(allowDirect)serveDirect(data.port,data.options,this.links);
+          else data.port.close();
+          break;
+        case 'ready':
+          this.started=true;
+          socket.opened();
+          break;
+        case 'fallback':fallback();break;
+        case 'packet':socket.deliver(data.packet);break;
+        case 'stats':this.stats=data.stats;break;
+        case 'closed':socket.closed();break;
+        case 'error':socket.reject(data.code);break;
+      }
+    };
+    worker.postMessage({type:'host',allowDirect});
+  }
+  send(packet){this.worker.postMessage({type:'packet',packet})}
+  diagnostics(){return this.stats}
+  wake(){this.worker.postMessage({type:'wake'})}
+  shutdown(){
+    if(this.stopping)return;
+    this.stopping=true;
+    this.worker.postMessage({type:'shutdown'});
+    // Leave time for BrowserRoom.retire to flush the final notification.
+    setTimeout(()=>{
+      for(const close of this.links)close();
+      this.worker.terminate();
+    },3000);
+  }
+}
+
+function wakeLink(ch) {
+  if(ch && !ch.dead){
+    ch.next=ch.retryRelayAt=0;
+    ch.flush();
+  }
+}
+
 export class MatchTransport {
   constructor(){
     this.readyState=0;this.bufferedAmount=0;
+    this.inputs=new InputClock();
     this.id=crypto.randomUUID();
-    if(new URL(location.href).searchParams.get('private')==='host')this.owner=new BrowserRoom(this);
+    const options=new URL(location.href).searchParams;
+    if(options.get('private')==='host'){
+      if(globalThis.document && globalThis.Worker){
+        const direct=options.get('relay')!=='1' && !!globalThis.RTCPeerConnection;
+        try{this.owner=new HostProxy(this,direct)}catch{/* Fall through before admission. */}
+      }
+      this.owner??=new BrowserRoom(this);
+    }
     else queueMicrotask(()=>this.opened());
   }
   get route(){return this.owner?'Host':this.channel?.direct?'Direct':'Sites'}
   diagnostics(){
-    const ch=this.owner?.channels.get('guest') ?? this.channel;
-    return {route:this.route,...ch?.diagnostics()};
+    const ch=this.owner ?? this.channel;
+    return {route:this.route,...ch?.diagnostics(),...this.inputs.read(performance.now())};
   }
   opened(){if(!this.readyState){this.readyState=1;this.onopen?.()}}
-  deliver(packet){if(this.readyState===1)this.onmessage?.({data:JSON.stringify(packet)})}
+  deliver(packet){
+    if(this.readyState!==1)return;
+    if(packet.type==='welcome'||packet.type==='restart')this.inputs.reset();
+    if(packet.type==='state')this.inputs.acknowledge(packet.ack,performance.now());
+    this.onmessage?.({data:JSON.stringify(packet)});
+  }
+  wake(){
+    if(this.owner)this.owner.wake();
+    else wakeLink(this.channel);
+  }
   reject(code){this.deliver({type:'error',code});this.closed()}
   closed(){
     if(this.readyState===3)return;
@@ -508,6 +675,7 @@ export class MatchTransport {
   }
   send(text){
     const packet=JSON.parse(text);
+    if(packet.type==='input')this.inputs.record(packet.seq,performance.now());
     if(this.owner)return this.owner.send(packet);
     if(this.channel)return this.channel.send(this.id,packet);
     if(!this.joining){this.joining=true;void this.join(packet)}

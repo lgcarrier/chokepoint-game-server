@@ -196,7 +196,27 @@ test('An idle probe requires the current host and invitation and never mutates t
   assert.deepEqual(await run({...peek,ack:1}),{seq:1,ack:1,data:'',connected:true});
   assert.deepEqual(read(),active);
   now+=5000;
+  assert.equal((await run(peek)).connected,true);
+  await run({...receive,seq:2});
+  assert.equal(read().expires,active.expires);
+  now+=49_999;
+  assert.equal((await run(peek)).connected,true);
+  now++;
   await run(peek,403);
+  await run({...receive,seq:3},403);
+});
+
+test('A replacement invitation does not inherit the previous peer’s recovery window',async t=>{
+  const {run,offer,claim,send}=fixture(t);
+  let now=1_800_000_000_000;
+  t.mock.method(Date,'now',()=>now);
+  await run(offer);
+  await run(claim);
+  await run(send);
+  const invite=secret();
+  await run({...offer,invite});
+  now+=60_000;
+  await run({...claim,invite},403);
 });
 
 test('Fresh-only exchanges omit duplicate bodies and retain cumulative acknowledgements',async t=>{

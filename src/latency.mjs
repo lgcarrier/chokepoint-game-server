@@ -6,18 +6,25 @@ export const snapshotTicks = 3;
 // Challenge/echo uses one server clock. A reconnect gets a fresh sampler.
 // No client timestamp, claimed RTT, or requested rewind duration is trusted.
 export function createLatency() {
-  let id, sent=-Infinity, measured=-Infinity, rtt;
+  // Keep probing at 2 Hz even when a reply is late or lost. At most three
+  // challenges fit in the one-second acceptance window, including endpoints.
+  const pending=[];
+  let sent=-Infinity, measured=-Infinity, rtt;
   return {
     probe(now) {
-      if (now-sent < (id ? 1500 : 500)) return;
+      if (now-sent<500) return;
+      while (pending.length && now-pending[0].sent>1000) pending.shift();
       sent=now;
-      id=randomUUID();
+      const id=randomUUID();
+      pending.push({id,sent});
       return id;
     },
     echo(value,now) {
-      if (!id || value!==id) return;
-      id=null;
-      const elapsed=now-sent;
+      const index=pending.findIndex(p=>p.id===value);
+      if (index<0) return;
+      const elapsed=now-pending[index].sent;
+      // An older, reordered echo must never replace a newer measurement.
+      pending.splice(0,index+1);
       if (elapsed<0 || elapsed>1000) return;
       rtt=now-measured>2000 ? elapsed : (elapsed+rtt)/2;
       measured=now;

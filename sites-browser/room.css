@@ -59,3 +59,18 @@
 @media(max-width:640px) {
   #cp-local .local-network {font-size:clamp(10px,2.9vw,13px);white-space:pre-wrap;width:max-content;max-width:94vw}
 }
+
+/* A compact, shape-coded network cue stays in the existing label. */
+#cp-local .local-label .path[data-signal]::before {
+  content:'';display:inline-block;width:.86em;height:.8em;margin-right:.38em;
+  background:#81d7bc;clip-path:polygon(0 100%,0 66%,22% 66%,22% 100%,36% 100%,36% 33%,60% 33%,60% 100%,74% 100%,74% 0,100% 0,100% 100%);
+}
+#cp-local .local-label .path[data-signal="weak"]::before {
+  background:var(--amber);clip-path:polygon(0 100%,0 66%,22% 66%,22% 100%,36% 100%,36% 33%,60% 33%,60% 100%);
+}
+#cp-local .local-label .path[data-signal="waiting"]::before {
+  background:var(--amber);clip-path:polygon(0 100%,0 66%,22% 66%,22% 100%);
+}
+#cp-local #room-awake {display:flex;gap:.55em;align-items:center;margin:.7em 0;color:var(--bone);font:.95em var(--f-label);cursor:pointer}
+#cp-local #room-awake input {accent-color:var(--amber);cursor:pointer;margin:0}
+#cp-local #room-awake-msg {font:500 .84em var(--f-label);color:var(--bone-dim)}

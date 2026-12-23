@@ -5,6 +5,7 @@ import { createJournal, snapshot } from './snapshots.mjs';
 
 const tickMs = 1000/TICK_RATE;
 const inputLifetimeMs = 250;
+const inputLifetimeTicks = Math.ceil(inputLifetimeMs*TICK_RATE/1000);
 
 // Consume at most one new command per tick. A short queue preserves press /
 // release edges during bursts. Superseded movement never builds up indefinitely.
@@ -33,6 +34,17 @@ function trimBurst(queue,held) {
   queue.splice(edge ?? 0,1);
 }
 
+// Sites may deliver several aim samples and a fire press in one poll.
+// A pending look update can be superseded if its controls were already
+// active. Keep the original aim of each press, release and transaction.
+const controls=['forward','right','walk',...buttons];
+function supersededAim(previous,current,next) {
+  if (transaction(current) || current.interact || current.grenade ||
+      (current.yaw!==undefined && next.yaw===undefined) ||
+      (current.pitch!==undefined && next.pitch===undefined)) return false;
+  return controls.every(k=>(current[k] || false)===(previous?.[k] || false));
+}
+
 function receive(game,seat,packet,lobby) {
   const {seq,input,viewTick} = packet;
   if (viewTick!==undefined && (!Number.isFinite(viewTick) || viewTick<0 || viewTick>seat.lastSentTick)) return false;
@@ -42,14 +54,18 @@ function receive(game,seat,packet,lobby) {
   try { game.validateInput(seat.id,input); }
   catch { return false; }
   seat.latest = seq;
-  // First coalesce identical holds. Only an overflowing queue needs
-  // to trade older commands for a more recent input sample.
   const queue=seat.queue;
-  if (queue.length>=2 && repeats(queue.at(-1).input,input)) queue.pop();
   const now=performance.now();
-  if (queue.length>=6) {
-    if (lobby && queue[0].until>=now) trimBurst(queue,seat.held?.until>=now ? seat.held : null);
-    else queue.shift();
+  if (lobby) {
+    while (queue.length && queue[0].until<now) queue.shift();
+    // Until consume() applies a neutral step, the gun still remembers the
+    // last trigger state even if the Worker was asleep past its deadline.
+    const prior=queue.at(-2) ?? seat.held;
+    if (queue.length && supersededAim(prior?.input,queue.at(-1).input,input)) queue.pop();
+    if (queue.length>=6) trimBurst(queue,seat.held);
+  } else {
+    if (queue.length>=2 && repeats(queue.at(-1).input,input)) queue.pop();
+    if (queue.length>=6) queue.shift();
   }
   queue.push({seq,input,viewTick,until:now+inputLifetimeMs});
   return true;
@@ -59,13 +75,20 @@ function consume(seat,now,tick) {
   while (seat.queue.length && seat.queue[0].until<now) seat.queue.shift();
   const next = seat.queue.shift();
   if (!next) {
-    if (!seat.held || seat.held.until<now) return {input:{}};
+    // A sleeping host can process many catch-up ticks inside one wall-clock
+    // input window. Never amplify a held trigger over that whole backlog.
+    if (!seat.held || seat.held.until<now || tick-seat.held.applied>inputLifetimeTicks) {
+      seat.held=null;
+      return {input:{}};
+    }
     // Repeated automatic fire advances with the server, never reuses the
     // same old target pose when a fresh command is missing.
+    seat.heldTicks++;
     const {input,viewTick,applied}=seat.held;
     return {input,viewTick:viewTick===undefined ? undefined : viewTick+(tick-applied)};
   }
   seat.ack = next.seq;
+  seat.heldTicks=0;
   // Only repeat continuous controls. Transactions must be explicit.
   const {buy,drop,weapon,...input} = next.input;
   seat.held = {input,until:next.until,viewTick:next.viewTick,applied:tick};
@@ -136,7 +159,7 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
     journal.drain(game);
   }
   function resetControls(seat) {
-    Object.assign(seat,{ack:0,latest:0,queue:[],held:null,latency:createLatency()});
+    Object.assign(seat,{ack:0,latest:0,queue:[],held:null,heldTicks:0,latency:createLatency()});
   }
   function notify(packet) {
     for (const seat of seats) seat.client?.send(packet);
@@ -218,6 +241,11 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
     const now=performance.now();
     packet.probe=seat.latency.probe(now);
     packet.latencyMs=seat.latency.estimate(now);
+    // The checkpoint already includes these repeated steps since ack.
+    // Send this only to the owning browser, never other seats or viewers.
+    // Retain the count after timeout until the next real input. Otherwise
+    // the client would replay the entire hold again once the actor brakes.
+    if (lobby && seat.heldTicks) packet.heldTicks=seat.heldTicks;
     seat.lastSentTick=game.tick;
     seat.client.send(packet);
   }
@@ -283,6 +311,7 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
         seat.client=null;
         seat.queue=[];
         seat.held=null;
+        seat.heldTicks=0;
         seat.expires=performance.now()+reserveMs;
         if (status==='playing') game.setController(seat.id,'bot');
         if (lobby) {

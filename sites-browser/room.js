@@ -1,7 +1,55 @@
 // Private Sites room. The Worker owns seats, ready votes, countdown and score.
 // This controller displays confirmed state and only sends the local player's edits.
+// Opt-in and scoped to the current host tab. Losing foreground or closing
+// the room releases the request. A suspended browser can still stop a match.
+export function screenGuard(wakeLock,report) {
+  let wanted=false,holding,pending=false;
+  return async function update(enabled,visible) {
+    wanted=enabled && visible;
+    if(!wanted){
+      const old=holding;
+      holding=undefined;
+      report(enabled?'paused':'off');
+      if(old)await old.release().catch(()=>{});
+      return;
+    }
+    if(holding || pending)return;
+    pending=true;
+    try{
+      const lock=await wakeLock.request('screen');
+      if(!wanted) {await lock.release();return}
+      holding=lock;
+      lock.addEventListener('release',()=>{
+        if (holding!==lock) return;
+        holding=undefined;
+        report('paused');
+      },{once:true});
+      report('active');
+    }catch{if(wanted)report('denied')}
+    finally{pending=false}
+  };
+}
+
 export function createRoomUI({notice,t,session,send,network}) {
   const panel=notice.querySelector('#private-panel');
+  const guard=document.createElement('div');
+  guard.hidden=true;
+  guard.innerHTML=`<label id="room-awake"><input type="checkbox">${t('Keep screen awake while hosting','Garder l’écran allumé pendant la partie')}</label>
+    <div role="status" id="room-awake-msg"></div>`;
+  panel.insertBefore(guard,panel.lastElementChild);
+  const check=guard.querySelector('input');
+  const hold=screenGuard(navigator.wakeLock,status=>{
+    guard.lastElementChild.textContent={
+      off:'',active:t('Active while this tab is visible.','Actif quand cet onglet est visible.'),
+      paused:t('Paused by the browser.','En pause dans le navigateur.'),
+      denied:t('Unavailable. Keep the device awake.','Indisponible. Gardez l’appareil éveillé.')
+    }[status];
+    if(status==='denied') check.checked=false;
+  });
+  function wake(){void hold(!guard.hidden && check.checked,!document.hidden)}
+  check.onchange=wake;
+  document.addEventListener('visibilitychange',wake);
+  window.addEventListener('pagehide',()=>void hold(false,false));
   const card=document.createElement('section');
   card.id='room';
   card.hidden=true;
@@ -71,10 +119,13 @@ export function createRoomUI({notice,t,session,send,network}) {
     const via=route(info);
     const lag=Number.isFinite(info?.rttMs) && via!=='Host' ? ' · '+Math.round(info.rttMs)+' ms' : '';
     path.textContent=routeName(via)+lag;
-    path.classList.toggle('slow',via==='Sites'||info?.rttMs>180);
+    path.classList.toggle('slow',info?.rttMs>180 || info?.jitterMs>70);
   }
   setInterval(refreshPath,1000);
   function display(connection) {
+    const eligible=session.role==='host' && !!navigator.wakeLock &&
+      ['waiting','playing','ended'].includes(connection);
+    if (guard.hidden===eligible) {guard.hidden=!eligible;wake()}
     const visible=!!lobby && lobby.stage!=='playing' && ['waiting','ended'].includes(connection);
     card.hidden=!visible;
     notice.classList.toggle('room-open',visible);

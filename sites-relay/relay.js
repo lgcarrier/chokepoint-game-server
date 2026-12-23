@@ -2,7 +2,10 @@
 // channel. Never trust a room UUID, user name or transport to assign a seat.
 // The host's isolated game worker still validates the opening packet,
 // one-use invitation and subsequent game inputs.
-const hostLifetime=60_000, invitationLifetime=300_000;
+// A connected guest can return for 90 s. Include the direct link's
+// heartbeat interval and a margin for network jitter. Unused mailboxes
+// still expire after 60 s with no host. Only a host can renew a lease.
+const hostLifetime=60_000, activeLifetime=110_000, invitationLifetime=300_000;
 const keyPattern=/^[A-Za-z0-9_-]{43}$/;
 const roomPattern=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const utf8=new TextEncoder();
@@ -48,7 +51,7 @@ const offerSQL=`
       AND (EXISTS (SELECT 1 FROM wire WHERE room=? AND role=?)
         OR NOT EXISTS (SELECT 1 FROM wire LIMIT 1 OFFSET 127))
   ON CONFLICT(room,role) DO UPDATE SET
-    expires=max(wire.expires,excluded.expires),
+    expires=iif(wire.invite_hash=excluded.invite_hash,max(wire.expires,excluded.expires),excluded.expires),
     offered=iif(wire.invite_hash=excluded.invite_hash,wire.offered,excluded.offered),
     peer_hash=iif(wire.invite_hash=excluded.invite_hash,wire.peer_hash,NULL),
     host_seq=iif(wire.invite_hash=excluded.invite_hash,wire.host_seq,0),
@@ -85,7 +88,7 @@ function exchangeSQL(ours,theirs) {
       ${ours}_data=iif(${ours}_seq<?,?,${ours}_data),
       ${ours}_seq=max(${ours}_seq,?),
       ${ours}_ack=max(${ours}_ack,min(?,${theirs}_seq))
-      ${ours==='host' ? ',expires=max(expires,?)' : ''}
+      ${ours==='host' ? ',expires=max(expires,iif(peer_hash IS NULL,?,?))' : ''}
     WHERE room=? AND role=? AND expires>? AND ${ours}_hash=?
     RETURNING ${theirs}_seq AS seq,${theirs}_ack AS ack,
       CASE WHEN ${theirs}_seq>? THEN ${theirs}_data ELSE '' END AS data,
@@ -126,7 +129,7 @@ async function exchange(db,p) {
   } else {
     const host=side==='host';
     const params=[seq,data,seq,ack];
-    if (host) params.push(now+hostLifetime);
+    if (host) params.push(now+hostLifetime,now+activeLifetime);
     params.push(room,role,now,hash);
     let sql=host?hostSQL:peerSQL;
     if (ticket) {

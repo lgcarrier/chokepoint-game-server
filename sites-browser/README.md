@@ -2,7 +2,7 @@
 
 The private multiplayer Site uses this mode for games between friends. The host runs the official Frimas simulation and the server's private room logic inside a dedicated Web Worker. Each match has its own worker. The host can inspect or change its local execution, including any hidden game state. Use the separate Node service for a match that must survive a host tab closing, device sleep or browser throttling.
 
-## Phase 9 private rooms
+## Private rooms
 
 1. In the multiplayer launcher choose co-op or versus, enter an optional nickname and select OPS (defend) or MRC (attack). The host can enable **Sites relay only** in Connection options to prevent direct connections for both the guest and spectator. This can add substantial latency. Limited visibility in versus disables spectator invitations.
 2. Share the player link with one friend who already has Site access. The guest can edit their nickname and change sides. Co-op keeps both players together. Versus swaps their sides. A side change clears both confirmations.
@@ -10,6 +10,16 @@ The private multiplayer Site uses this mode for games between friends. The host 
 4. After a completed match the same two players can select Play again within ten minutes. The room retains its spectator, seats, roles and names. Scores, input, prediction and the simulation reset on restart. Ending the room manually closes it for everyone.
 
 Only the Sites adapter opts into the lobby. Its create packet sets `lobby:true` and can include `team` and `name`. The Worker assigns both seats and accepts only a player's own changes via `{type:'lobby',name?,team?,ready?}`. The client renders confirmed lobby messages. Never start a game or assign a team using a client timer. Both the browser Worker and the Node server still accept the original two-seat flow without the flag.
+
+## Phase 10 network behaviour
+
+The host has a network Worker and a separate simulation Worker. The network Worker can handle the Sites relay and exchange gameplay with the simulation while the host draws a frame. It reports aggregate counters back to the host. A fresh MessagePort carries each direct connection attempt to the window, where WebRTC is available. On browsers without nested workers the host can start the original in-page bridge before admission. A guest or spectator offloads the relay HTTP and packet codec when module workers are available. All paths use the same room protocol.
+
+The host can opt into a screen wake lock in the waiting room or **I** menu. The lock is released when hidden or leaving and requested again when visible if still enabled. The host must watch for denial or revocation. Sleep, suspension or tab closure can still end a match.
+
+During play, each new host snapshot can trigger an exchange. A guest sends presses, releases, inventory actions and probe replies ahead of routine polls. Sustained failures back off to 900 ms and an online or visibility event wakes the link. Each channel has at most four concurrent polls. Successful requests clear the backoff. Waiting players use slower polls and empty invitations use read-only checks between heartbeats.
+
+The simulation applies at most one command per seat per tick. It skips superseded aim samples while retaining press and release transitions. A held input expires after 250 ms or 15 repeated steps. Fresh latency probes go out every 500 ms. Shots use a valid rendered tick and the host's measured latency, capped at 15 ticks of rewind. The guest accounts for matching movement already held by the host and predicts at most 32 to 48 commands depending on latency. Remote actors interpolate from the last displayed frame, including the eye and feet during a midair crouch.
 
 ## Build and test
 
@@ -38,9 +48,9 @@ The multiplayer Site is separate from the solo release. A visitor needs access t
 
 The Sites Worker and D1 hold an expiring mailbox for each role. The local host bridge assigns opaque worker IDs and sends authorized messages to the simulation. The client attempts a browser-to-browser WebRTC data channel after admission. It has no external ICE servers. Sites carries the signaling and relays gameplay when peers cannot connect. Direct peers can learn network addresses. Use only with trusted friends. AES-GCM protects packet batches using the invitation secret, which Sites also receives during admission. Treat the Site as trusted. Never log request bodies or share traces with room credentials.
 
-Press F2 in a match to see the guest connection (Host before admission, Direct or Sites after admission), acknowledgement round trip, jitter, cumulative relay payload in KiB, simulation speed, snapshot age and prediction error. The meter measures application acknowledgements, including polling and queueing. It does not infer packet loss from skipped snapshots.
+Press F2 in a match to see the guest connection (Host before admission, Direct or Sites after admission), acknowledgement round trip, jitter, cumulative relay payload in KiB, simulation speed, snapshot age and prediction error. The meter measures application acknowledgements, including polling and queueing. Input ACK separately tracks sampled command to covering snapshot on the same local clock, with p50 and p95 for the last ten seconds. Host input is local. An observer has no player input. Direct peers use a separate unreliable channel to test one echo per second with a two-second deadline. Sites reports failed HTTP exchanges. The 30-second counters never treat coalesced snapshots as packet loss.
 
-The bridge falls back to Sites when a direct channel closes or stalls. It retries direct negotiation with bounded backoff unless the host disabled it. It retains button edges and inventory changes ahead of redundant poses, and keeps event and equipment cues when replacing an old snapshot. Distinct commands can still overflow the six-command simulation queue. Peers negotiate support for compressing gameplay batches before encryption. Control packets, invitations and credentials stay outside compression. Idle invitation checks read the mailbox and periodically renew its 60-second lease. A healthy direct link can continue after that lease expires, but a later reconnect may need a new invitation.
+The bridge falls back to Sites when a direct channel closes or stalls. It retries direct negotiation with bounded backoff unless the host disabled it. It retains button edges and inventory changes ahead of redundant poses, and keeps event and equipment cues when replacing an old snapshot. Distinct commands can still overflow the six-command simulation queue. Peers negotiate support for compressing gameplay batches before encryption. Control packets, invitations and credentials stay outside compression. The idle lease is 60 seconds. A host exchange after a claim renews it for 110 seconds to cover the 90-second seat reservation plus a heartbeat and jitter. The peer cannot extend the lease. Replacing the invitation resets it to 60 seconds. A healthy direct link can continue after a lease expires, but a later reconnect may need a new invitation.
 
 Direct is most useful on a shared network. Separate home networks often need the relay, which can add substantial latency. Polling uses D1 reads and writes while a room is active. Even a direct connection checks the mailbox periodically for recovery. There is no host migration, ranked integrity guarantee or background uptime guarantee.
 
@@ -52,7 +62,7 @@ With the multiplayer Site preview at http://127.0.0.1:19780/ and a current Node 
 
 ```sh
 npm test
-node --test sites-browser/bridge.test.mjs sites-relay/relay.test.mjs
+node --test sites-browser/*.test.mjs sites-relay/*.test.mjs
 node sites-browser/test.mjs
 CHOKEPOINT_DIRECT=1 node sites-browser/integration.mjs --mode coop
 CHOKEPOINT_RELAY_ONLY=1 node sites-browser/integration.mjs --mode versus
@@ -61,3 +71,35 @@ node sites-browser/warmup.mjs
 ```
 
 The first browser integration case requires direct WebRTC on loopback and interrupts it to verify automatic fallback and direct restoration. The second selects Sites relay only, checks that neither browser creates a peer connection, and takes the guest offline for 15 seconds to check bot takeover and recovery. Set CHOKEPOINT_WIRE_DELAY_MS to change the default 35 ms delay added on each leg of a mailbox request. Both use isolated profiles, test shooting and movement with eight bots and check a guest reload and host cancellation. The spectator test emulates a mobile viewer. The warmup test forces a guest graphics fence failure and checks admission with the original invitation. Avoid recording or tracing admission screens.
+
+## Relay benchmark
+
+Use one local preview at a time for latency comparisons. Set `CHOKEPOINT_PREVIEW_PORT` for an alternate loopback port. A loopback HTTP proxy injects one-way delay and jitter before and after the SQLite preview, independently of the browser timers. With the defaults, a guest command and its returning acknowledgement cross four legs at 35 ± 10 ms each, plus scheduling, rendering and simulation. The independent ACK sampler has about 8 ms resolution when the renderer is responsive. It can miss commands during long frames. F2 uses the actual send and acknowledgement events.
+
+```sh
+node sites-browser/phase10.mjs --seconds 20 --faults 0
+node sites-browser/phase10.mjs --faults 15 --loss 0.03 --stall 2 --hidden 5 --outage 15
+node sites-browser/phase10.mjs --seconds 1800 --faults 0
+```
+
+The second run injects HTTP 503 responses, blocks the host page briefly, simulates a hidden tab and disconnects the guest. It checks for guest updates before the renderer unblocks, bot control during the interruption and return to the original seat. A visibility event cannot reproduce operating system suspension. The last run accepts rematches and checks for unexpected disconnects. For an internet trial use separate networks, a signed-in physical phone for the spectator and the private multiplayer Site. Record only aggregates from F2.
+
+### Phase 10 local comparison
+
+Three paired 20-second runs alternated the Phase 9 preview (server `1230b51`) and Phase 10 on one Mac. Both used high-quality Frimas at 1280 × 720, two independent Chrome profiles, eight scripted bots and the same seeded 35 ± 10 ms delay on each HTTP leg. A second match was running throughout to exercise renderer contention. These are medians of the three per-run statistics, except the hard correction totals.
+
+| Measure | Phase 9 | Phase 10 |
+| --- | ---: | ---: |
+| Guest round trip, median | 367 ms | 274 ms |
+| Guest round trip, p95 | 475 ms | 323 ms |
+| Input acknowledgement, median | 351 ms | 287 ms |
+| Input acknowledgement, p95 | 757 ms | 520 ms |
+| Prediction correction, p95 | 54 cm | 31.8 cm |
+| Hard corrections across three runs | 20 | 1 |
+| Host simulation, median | 60 Hz | 60 Hz |
+| Combined relay requests per second | 33.3 | 32.9 |
+| Combined HTTP body bytes per second | 95,571 | 105,539 |
+
+The per-run median round trips were 330 / 367 / 373 ms and 264 / 274 / 280 ms respectively. The observed improvement varies by trial. Moving relay work off the renderer lets more complete updates through even during slow frames, at the cost of higher payload volume. HTTP headers and asset downloads are excluded. Local SQLite, simulated delay and same-machine clients cannot establish results on separate internet connections.
+
+The network endurance run lasted 1,800.2 seconds, covered a rematch and recorded zero reconnects or path changes. Median host speed was 60 Hz. This run used the shipped network transport before the final long-frame prediction correction and repeat-count change. The final build passed the three comparisons above and a separate interruption run. It recorded all 13 injected HTTP 503 errors, 84 guest ticks before the end of the two-second renderer stall and 297 ticks during five seconds of simulated host tab hiding. A bot took over during 15 seconds offline. The original guest regained the seat 518 ms after going online.
