@@ -100,6 +100,38 @@ try{
   await host.click('#room-ready');
   await guest.click('#room-ready');
   await Promise.all([seat(host,'MRC-1','playing'),seat(guest,'OPS-0','playing')]);
+  stage='guest input report';
+  await guest.keyboard.press('F2');
+  const meter=guest.locator('.local-network');
+  await meter.filter({hasText:/Input p95 since joining|Délai p95 depuis la connexion/})
+    .filter({hasText:/Direct \d+ ms/}).filter({hasText:/Shift \+ F2|Maj \+ F2/}).waitFor();
+  check(await meter.evaluate(node=>{
+    const r=node.getBoundingClientRect();
+    return r.top>=0 && r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight;
+  }));
+  await capture(guest,'guest-input');
+  const saving=guest.waitForEvent('download');
+  await guest.keyboard.press('Shift+F2');
+  const saved=await saving;
+  check(saved.suggestedFilename()==='frimas-input.json' && await meter.isVisible());
+  const raw=await readFile(await saved.path(),'utf8');
+  check(!/Canot|Flocon|invite|room|token|https?:|address|credential|secret|nickname|slot/i.test(raw));
+  const inputs=JSON.parse(raw);
+  const count=n=>Number.isSafeInteger(n) && n>=0;
+  check(inputs.version===1 && inputs.stallMs===1000 && inputs.expiryMs===3000 &&
+    count(inputs.elapsedSeconds) && count(inputs.routeChanges));
+  check(inputs.routes.some(r=>r.route==='Direct' && r.acked>0));
+  check(new Set(inputs.routes.map(r=>r.route)).size===inputs.routes.length);
+  for(const r of inputs.routes){
+    check(['Direct','Sites'].includes(r.route) &&
+      [r.sent,r.acked,r.late,r.pending,r.overflow,r.stalls].every(count));
+    check(r.sent===r.acked+r.late+r.pending+r.overflow);
+    check(r.acked ? count(r.ackP50Ms) && count(r.ackP95Ms) &&
+      r.ackP50Ms<=r.ackP95Ms && r.ackP95Ms<=inputs.expiryMs :
+      r.ackP50Ms===null && r.ackP95Ms===null);
+  }
+  await guest.keyboard.press('F2');
+  check(await meter.isHidden());
   stage='host health';
   await host.waitForFunction(()=>window.__localMatch.state.phase==='live' && window.__localMatch.network.uploadBps>0);
   await host.keyboard.press('F2');
@@ -131,7 +163,7 @@ try{
   await host.click('#cancel-private');
   await guest.waitForFunction(()=>window.__localMatch.connection!=='playing');
   check(!errors);
-  console.log('Passed copy progress, same-tab reissue, FR host + EN guest, quality, narrow layout, moves, swap, reload, report privacy, reservation release and replacement.');
+  console.log('Passed copy progress, same-tab reissue, FR host + EN guest, quality, narrow layout, moves, swap, reload, guest latency, host and guest report privacy, reservation release and replacement.');
 }catch(err){
   console.error({stage,errors,line:err.stack?.match(/phase12-ui.mjs:\d+/)?.[0],
     clients:await Promise.all([host,guest].filter(p=>p&&!p.isClosed()).map(page=>page.evaluate(()=>{

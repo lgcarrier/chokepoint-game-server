@@ -66,25 +66,94 @@ export class Pulse {
 
 // A cumulative input ACK measures from sampling through simulation and
 // snapshot delivery. This includes the wait for the next simulation tick.
+const stallMs=1000,expiryMs=3000;
+function newRoute(route) {
+  return {route,sent:0,acked:0,late:0,overflow:0,stalls:0,bins:new Uint32Array(expiryMs+1)};
+}
+function latency(link,fraction) {
+  if(!link.acked)return null;
+  let need=Math.ceil(link.acked*fraction);
+  for(let ms=0;ms<link.bins.length;ms++)if((need-=link.bins[ms])<=0)return ms;
+}
 export class InputClock {
-  samples=[];
-  pending=[];
-  reset(){this.samples=[];this.pending=[]}
-  record(seq,now) {
-    this.pending.push({seq,now});
-    if (this.pending.length>180) this.pending.shift();
+  constructor(){this.reset()}
+  reset(){
+    this.samples=[];
+    this.pending=[];
+    this.routes=new Map();
+    this.changes=0;
+    this.previous=this.first=this.waitingSince=undefined;
+    this.stalled=false;
+  }
+  // Count one stall per continuous gap in ACK progress with outstanding
+  // commands. Delayed ACKs do not disappear silently from the report.
+  expire(now) {
+    const oldest=this.pending[0];
+    if(!oldest)return;
+    if(!this.stalled && now-this.waitingSince>=stallMs){
+      if(oldest.link)oldest.link.stalls++;
+      this.stalled=true;
+    }
+    while(this.pending.length && now-this.pending[0].now>expiryMs){
+      const item=this.pending.shift();
+      if(item.link)item.link.late++;
+    }
+  }
+  record(seq,now,route) {
+    this.expire(now);
+    // Attribute the entire delay (including fallback) to the route at
+    // sampling time. Never infer packet loss from a cumulative ACK.
+    let link;
+    if(route==='Direct' || route==='Sites'){
+      if(!this.routes.has(route))this.routes.set(route,newRoute(route));
+      link=this.routes.get(route);
+      link.sent++;
+      this.first??=now;
+      if(this.previous && this.previous!==route)this.changes++;
+      this.previous=route;
+    }
+    if(!this.pending.length){
+      this.waitingSince=now;
+      this.stalled=false;
+    }
+    this.pending.push({seq,now,link});
+    // Three seconds at 60 Hz plus room for bursts from the frame pump.
+    if(this.pending.length>240){
+      const item=this.pending.shift();
+      if(item.link)item.link.overflow++;
+    }
   }
   acknowledge(seq,now) {
+    this.expire(now);
+    if(!this.pending.length || !(this.pending[0].seq<=seq))return;
+    this.waitingSince=now;
+    this.stalled=false;
     while(this.pending.length && this.pending[0].seq<=seq) {
-      const item=this.pending.shift();
-      if (now-item.now<=3000) this.samples.push({time:now,ms:now-item.now});
+      const item=this.pending.shift(),ms=now-item.now;
+      this.samples.push({time:now,ms});
+      if(item.link){
+        item.link.acked++;
+        item.link.bins[Math.round(ms)]++;
+      }
     }
-    if (this.samples.length>600) this.samples.splice(0,this.samples.length-600);
+    if(this.samples.length>600) this.samples.splice(0,this.samples.length-600);
   }
   read(now) {
+    this.expire(now);
     const values=this.samples.filter(x=>now-x.time<10000).map(x=>x.ms).sort((a,b)=>a-b);
     const percentile=p=>values.length?Math.round(values[Math.ceil(p*values.length)-1]):undefined;
     return {inputMedianMs:percentile(.5),inputP95Ms:percentile(.95)};
+  }
+  report(now) {
+    this.expire(now);
+    const routes=[];
+    for(const link of this.routes.values()){
+      const {route,sent,acked,late,overflow,stalls}=link;
+      routes.push({route,sent,acked,late,pending:sent-acked-late-overflow,overflow,stalls,
+        ackP50Ms:latency(link,.5),ackP95Ms:latency(link,.95)});
+    }
+    return {version:1,elapsedSeconds:Math.round((now-(this.first??now))/1000),
+      routeChanges:this.changes,stallMs,expiryMs,routes};
   }
 }
 

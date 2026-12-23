@@ -25,6 +25,7 @@ function host(allowDirect){
   self.onmessage=({data})=>{
     if(data.type==='packet')owner.send(data.packet);
     if(data.type==='wake')owner.wake();
+    if(data.type==='discovery')owner.setDiscovery(data.enabled);
     if(data.type==='shutdown'){
       clearInterval(timer);
       owner.shutdown();

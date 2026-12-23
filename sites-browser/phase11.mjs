@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
 import {previewOrigin,startWireProxy} from './preview-proxy.mjs';
 
-const network=/^\/local\/(bridge|direct|quality|frimas-worker|relay-worker)\.js$/;
+const network=/^\/local\/(bridge|direct|quality|frimas-worker|relay-worker|relay-batch)\.js$/;
 const format={ops:5,mrc:5,bots:false};
 const returning=5;
 const wait=(page,condition,arg)=>page.waitForFunction(condition,arg,{timeout:30000,polling:60});
@@ -115,15 +115,14 @@ export async function admit({browser,origin,delay,initPage,onError},role,room,{s
   return page;
 }
 
-// A null relay slot means the entire room is using Sites.
-function pathsReady(host,relaySlot) {
-  return wait(host,slot=>{
+function pathsReady(host,relaySlots) {
+  return wait(host,slots=>{
     const peers=qa.network().peers;
-    return peers?.length===9 && peers.every(p=>p.peerRoute===(slot===null || p.slot===slot?'Sites':'Direct'));
-  },relaySlot);
+    return peers?.length===9 && peers.every(p=>p.peerRoute===(slots.includes(p.slot)?'Sites':'Direct'));
+  },relaySlots);
 }
 
-async function verifyLinks(players,relaySlot) {
+async function verifyLinks(players,relaySlots) {
   const host=players[0];
   const rows=await Promise.all(players.map(page=>page.evaluate(()=>{
     const {route,inputP95Ms,probes,missedProbes,relayRequests}=qa.network();
@@ -138,7 +137,7 @@ async function verifyLinks(players,relaySlot) {
     check(lobby.some(p=>p.slot===r.slot && p.connected && p.seat===r.seat));
     check(Math.abs(r.tick-rows[0].tick)<60);
     if (r.slot===0) continue;
-    const path=relaySlot===null || r.slot===relaySlot?'Sites':'Direct';
+    const path=relaySlots.includes(r.slot)?'Sites':'Direct';
     check(peers.find(p=>p.slot===r.slot)?.peerRoute===path && r.route===path);
     check(path==='Direct'?r.probes>r.missedProbes:r.relayRequests>5);
   }
@@ -152,7 +151,9 @@ async function verifyLinks(players,relaySlot) {
 // The Phase 12 profile uses the same isolated players, admission checks,
 // fallback, bot takeover, spectator and teardown as the loopback test.
 export async function runScale({delay=Number(process.env.CHOKEPOINT_ONE_WAY_MS||0),
-  jitter=0,seed=11,initPage,onDirect,onMixed,relayOnly=false}={}) {
+  jitter=0,seed=11,initPage,onDirect,onMixed,relayOnly=false,relaySlots=[]}={}) {
+  const initialSlots=relayOnly?[1,2,3,4,5,6,7,8,9]:relaySlots;
+  const resumedSlots=relayOnly?initialSlots:[...initialSlots,returning];
   check(Number.isInteger(delay) && delay>=0 && delay<=150);
   const preview=new URL(previewOrigin());
   let origin=preview.origin,proxy;
@@ -191,8 +192,8 @@ export async function runScale({delay=Number(process.env.CHOKEPOINT_ONE_WAY_MS||
     await ready(players[9]);
     stage='match start';
     await Promise.all(all.map(page=>wait(page,()=>qa.state?.status==='playing' && qa.state.phase==='live')));
-    stage=relayOnly?'nine Sites guest paths':'nine direct guest paths';
-    await pathsReady(host,relayOnly?null:undefined);
+    stage='initial routes';
+    await pathsReady(host,initialSlots);
     stage='ten moving shooters';
     // The host counts outgoing data-channel payloads to player slots only.
     // These are application bytes, excluding the viewer and protocol overhead.
@@ -201,14 +202,14 @@ export async function runScale({delay=Number(process.env.CHOKEPOINT_ONE_WAY_MS||
     await Promise.all(players.map(page=>page.evaluate(()=>qa.play())));
     await Promise.all(players.map(page=>wait(page,()=>qa.moved && qa.fired && qa.state.ack>=300)));
     const after=await measure();
-    const initial=await verifyLinks(players,relayOnly?null:undefined);
+    const initial=await verifyLinks(players,initialSlots);
     if(relayOnly)check(after.bytes===0);
     else {
       initial.hostBytesPerSecond=Math.round(1000*(after.bytes-before.bytes)/(after.ms-before.ms));
       check(initial.hostBytesPerSecond>0);
     }
     check(await viewer.evaluate(()=>qa.state.players.every(p=>p.human && p.observation) && qa.state.ack===undefined));
-    const context={host,viewer,players,wait,step:label=>{stage=label}};
+    const context={host,viewer,players,wait,proxy,step:label=>{stage=label}};
     const recovery=relayOnly?undefined:await onDirect?.(context);
     stage='bot takeover';
     const guest=players[returning];
@@ -226,8 +227,8 @@ export async function runScale({delay=Number(process.env.CHOKEPOINT_ONE_WAY_MS||
     await guest.evaluate(()=>qa.play());
     await wait(guest,()=>qa.moved && qa.fired && qa.state.ack>=180);
     stage=relayOnly?'all Sites after return':'mixed direct and Sites relay';
-    await pathsReady(host,relayOnly?null:returning);
-    const mixed=await verifyLinks(players,relayOnly?null:returning);
+    await pathsReady(host,resumedSlots);
+    const mixed=await verifyLinks(players,resumedSlots);
     check(await viewer.evaluate(t=>!qa.failed && qa.state.tick>t+90 && qa.state.players.every(p=>p.human),tick));
     const soak=await onMixed?.(context);
     stage='host cancellation';

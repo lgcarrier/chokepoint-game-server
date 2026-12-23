@@ -3,9 +3,24 @@
 // keeps a late event from one connection away from its replacement.
 import {Pulse} from './quality.js';
 
-export function openDirect({offer,pulse},report) {
-  const pc=new RTCPeerConnection({iceServers:[]});
+// The match has a single data m-line. Keep ICE signalling bounded, local
+// to the active generation, and independent of audio/video negotiation.
+const candidateLimit=16;
+export function retainCandidate(set,value){
+  if(typeof value!=='string' || value.length>512 || !value.startsWith('candidate:') ||
+      /[^ -~]/.test(value) || set.size>=candidateLimit || set.has(value))return false;
+  set.add(value);
+  return true;
+}
+
+export function openDirect({offer,pulse,trickle,discovery},report) {
+  // The local player opts into address discovery per device. An SDP,
+  // invitation, or peer cannot select an endpoint or turn this on.
+  const iceServers=discovery===true ? [{urls:'stun:stun.cloudflare.com:3478'}] : [];
+  const pc=new RTCPeerConnection({iceServers});
   let closed=false,dc,probe,timer,pressureAt=0;
+  let remoteReady=false,answerPending=false,localSent=false,finishGathering;
+  const local=new Set(),remote=new Set();
   const fail=()=>{if(!closed)report('failed')};
   pc.onconnectionstatechange=()=>{
     if(['failed','closed','disconnected'].includes(pc.connectionState))fail();
@@ -35,6 +50,17 @@ export function openDirect({offer,pulse},report) {
           (data instanceof ArrayBuffer && data.byteLength<=65000))report('data',data);
     };
   }
+  async function addCandidate(value){
+    // A browser may reject a candidate from a different address family.
+    // Other candidates can still form a usable path.
+    try{await pc.addIceCandidate({candidate:value,sdpMLineIndex:0})}catch{}
+  }
+  async function describe(type,sdp){
+    await pc.setRemoteDescription({type,sdp});
+    if(closed)return;
+    remoteReady=true;
+    for(const value of remote)void addCandidate(value);
+  }
   async function negotiate(){
     if(!offer){
       if(pulse){
@@ -43,19 +69,46 @@ export function openDirect({offer,pulse},report) {
       accept(pc.createDataChannel('frimas',{ordered:true}));
     }else{
       pc.ondatachannel=e=>accept(e.channel);
-      await pc.setRemoteDescription({type:'offer',sdp:offer});
+      await describe('offer',offer);
       if(closed)return;
     }
-    const gathered=new Promise(resolve=>{pc.onicecandidate=e=>{if(!e.candidate)resolve()}});
+    // Give the first candidate a brief chance to travel with the SDP.
+    // Older peers require a complete offer/answer as a single message.
+    const gathered=new Promise(resolve=>{finishGathering=resolve});
+    pc.onicecandidate=({candidate})=>{
+      if(closed)return;
+      const value=candidate?.candidate;
+      if(!value){finishGathering();return}
+      if(!trickle || !retainCandidate(local,value))return;
+      finishGathering();
+      if(localSent)report('candidate',value);
+    };
     await pc.setLocalDescription();
-    await Promise.race([gathered,new Promise(resolve=>setTimeout(resolve,1500))]);
-    if(!closed)report('signal',pc.localDescription.sdp);
+    if(closed)return;
+    const timeout=setTimeout(finishGathering,trickle?20:1500);
+    await gathered;
+    clearTimeout(timeout);
+    if(closed)return;
+    const sdp=pc.localDescription.sdp;
+    report('signal',sdp);
+    localSent=true;
+    if(trickle){
+      const lines=new Set(sdp.split(/\r?\n/));
+      for(const value of local)if(!lines.has('a='+value))report('candidate',value);
+    }
   }
   void negotiate().catch(fail);
   return {
     answer(sdp){
-      if(!closed && pc.signalingState==='have-local-offer')
-        void pc.setRemoteDescription({type:'answer',sdp}).catch(fail);
+      if(closed || answerPending || pc.signalingState!=='have-local-offer')return;
+      answerPending=true;
+      void describe('answer',sdp).catch(fail);
+    },
+    candidate(value){
+      if(closed || !trickle || !retainCandidate(remote,value))return;
+      // The answer and its candidates can be delivered in one relay batch
+      // before the browser has finished applying the remote description.
+      if(remoteReady)void addCandidate(value);
     },
     send(data){
       if(closed)return;
@@ -70,6 +123,7 @@ export function openDirect({offer,pulse},report) {
     },
     close(){
       closed=true;
+      finishGathering?.();
       clearInterval(timer);
       pc.close();
     },
@@ -84,6 +138,7 @@ export function requestDirect(options,report){
   postMessage({type:'direct',options,port:port2},[port2]);
   return {
     answer:value=>port1.postMessage({type:'answer',value}),
+    candidate:value=>port1.postMessage({type:'candidate',value}),
     send:value=>port1.postMessage({type:'send',value},value instanceof ArrayBuffer?[value]:[]),
     close(){port1.postMessage({type:'close'});port1.close()},
   };
@@ -102,6 +157,7 @@ export function serveDirect(port,options,links){
   links.add(close);
   port.onmessage=({data})=>{
     if(data.type==='answer')rtc.answer(data.value);
+    if(data.type==='candidate')rtc.candidate(data.value);
     if(data.type==='send')rtc.send(data.value);
     if(data.type==='close')close();
   };

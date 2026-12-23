@@ -83,30 +83,67 @@ const peekSQL=`
 // unacknowledged packets in its latest batch. Delayed HTTP requests cannot
 // roll back data, acknowledgements or the host heartbeat. Only the host can
 // keep a channel alive. All interpolated SQL identifiers are constants.
-function exchangeSQL(ours,theirs) {
+function exchangeSQL(ours,theirs,requireInvite=false) {
   return `UPDATE wire SET
       ${ours}_data=iif(${ours}_seq<?,?,${ours}_data),
       ${ours}_seq=max(${ours}_seq,?),
       ${ours}_ack=max(${ours}_ack,min(?,${theirs}_seq))
       ${ours==='host' ? ',expires=max(expires,iif(peer_hash IS NULL,?,?))' : ''}
-    WHERE room=? AND role=? AND expires>? AND ${ours}_hash=?
+    WHERE room=? AND role=? AND expires>? AND ${ours}_hash=?${requireInvite?' AND invite_hash=?':''}
     RETURNING ${theirs}_seq AS seq,${theirs}_ack AS ack,
       CASE WHEN ${theirs}_seq>? THEN ${theirs}_data ELSE '' END AS data,
       peer_hash IS NOT NULL AS connected`;
 }
 const hostSQL=exchangeSQL('host','peer'),peerSQL=exchangeSQL('peer','host');
+const hostTicketSQL=exchangeSQL('host','peer',true),peerTicketSQL=exchangeSQL('peer','host',true);
+
+function validFrame({seq,ack,data}) {
+  return Number.isSafeInteger(seq) && seq>0 && Number.isSafeInteger(ack) && ack>=0 &&
+    typeof data==='string' && utf8.encode(data).length<=64_000;
+}
+
+function bindHostFrame(statement,{seq,ack,data,role},room,now,hash,ticket,freshOnly) {
+  const params=[seq,data,seq,ack,now+hostLifetime,now+activeLifetime,room,role,now,hash];
+  if (ticket) params.push(ticket);
+  params.push(freshOnly ? ack : -1);
+  return statement.bind(...params);
+}
+
+// Group the host's outgoing snapshots into one HTTP request and one D1
+// batch. Each slot still has its own invitation, lease and ACK stream.
+// Validate the whole envelope before touching D1. A stale slot matches
+// zero rows and returns null without interrupting the other connections.
+async function batch(db,p) {
+  const {room,key,items}=p;
+  if (Object.keys(p).length!==4 || !Array.isArray(items) || !items.length || items.length>10)
+    return reply(400);
+  const roles=new Set();
+  for (const item of items) {
+    if (!item || typeof item!=='object' || Object.keys(item).length!==5 ||
+        typeof item.role!=='string' || !/^(guest[1-9]|spectator)$/.test(item.role) ||
+        roles.has(item.role) || !isKey(item.invite) || item.invite===key || !validFrame(item))
+      return reply(400);
+    roles.add(item.role);
+  }
+  const [hash,...tickets]=await Promise.all([digest(key),...items.map(item=>digest(item.invite))]);
+  const statement=db.prepare(hostTicketSQL),now=Date.now();
+  const results=await db.batch(items.map((item,i)=>
+    bindHostFrame(statement,item,room,now,hash,tickets[i],true)));
+  if (results.length!==items.length || results.some(r=>!r.success || !Array.isArray(r.results)))
+    return reply(503);
+  return reply(200,{items:results.map(({results:[row]})=>row ? {...row,connected:!!row.connected} : null)});
+}
 
 async function exchange(db,p) {
   const {room,role,key,op,invite,side,seq,ack,data}=p;
-  if (typeof room!=='string' || !roomPattern.test(room) ||
-      (typeof role!=='string' || (role!=='spectator' && !/^guest[1-9]?$/.test(role))) || !isKey(key)) return reply(400);
+  if (typeof room!=='string' || !roomPattern.test(room) || !isKey(key)) return reply(400);
+  if (op==='batch') return batch(db,p);
+  if (typeof role!=='string' || (role!=='spectator' && !/^guest[1-9]?$/.test(role))) return reply(400);
   if (op!=='x' && op!=='peek' && op!=='end' && op!=='offer' && op!=='claim') return reply(400);
   if (op==='peek' && (!Number.isSafeInteger(ack) || ack<0 || side!=='host')) return reply(400);
   if ((op==='peek' || op==='claim' || op==='offer' || invite!==undefined) &&
       (!isKey(invite) || key===invite)) return reply(400);
-  if (op==='x' && ((side!=='host' && side!=='peer') ||
-      !Number.isSafeInteger(seq) || seq<1 || !Number.isSafeInteger(ack) || ack<0 ||
-      typeof data!=='string' || utf8.encode(data).length>64_000)) return reply(400);
+  if (op==='x' && ((side!=='host' && side!=='peer') || !validFrame(p))) return reply(400);
   const [hash,ticket]=await Promise.all([digest(key),invite && digest(invite)]);
   const now=Date.now();
   let result;
@@ -126,19 +163,15 @@ async function exchange(db,p) {
     result=await db.prepare(`DELETE FROM wire WHERE room=? AND role=? AND host_hash=?
       AND (? IS NULL OR invite_hash=?) RETURNING 1 AS ok`)
       .bind(room,role,hash,ticket ?? null,ticket ?? null).first();
+  } else if (side==='host') {
+    const statement=db.prepare(ticket ? hostTicketSQL : hostSQL);
+    result=await bindHostFrame(statement,p,room,now,hash,ticket,p.freshOnly===true).first();
   } else {
-    const host=side==='host';
-    const params=[seq,data,seq,ack];
-    if (host) params.push(now+hostLifetime,now+activeLifetime);
-    params.push(room,role,now,hash);
-    let sql=host?hostSQL:peerSQL;
-    if (ticket) {
-      sql=sql.replace('RETURNING','AND invite_hash=? RETURNING');
-      params.push(ticket);
-    }
+    const params=[seq,data,seq,ack,room,role,now,hash];
+    if (ticket) params.push(ticket);
     // Older clients expect the latest payload even when already received.
     params.push(p.freshOnly===true ? ack : -1);
-    result=await db.prepare(sql).bind(...params).first();
+    result=await db.prepare(ticket ? peerTicketSQL : peerSQL).bind(...params).first();
   }
   if (result && (op==='x' || op==='peek')) return reply(200,{...result,connected:!!result.connected});
   return reply(result ? 200 : 403);

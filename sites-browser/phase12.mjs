@@ -15,10 +15,16 @@ const delay=option('ONE_WAY_MS',40,150),jitter=option('JITTER_MS',Math.min(10,de
 const seed=option('SEED',12,0xffffffff);
 const soakSeconds=option('SOAK_SECONDS',0,1800);
 const relayOnly=process.env.CHOKEPOINT_RELAY_ONLY==='1';
+// Hybrid starts with four relay guests. A fifth joins them after resuming.
+// Independent delay applies on every leg. Only the settled portion injects
+// HTTP 503s, so admission and intentional Direct failures are reproducible.
+const relaySlots=process.env.CHOKEPOINT_HYBRID==='1'?[1,2,4,6]:[];
+const faults=option('FAILURE_PERCENT',0,8);
+check(!(relayOnly && relaySlots.length) && (!faults || delay>0));
 const baseline=process.env.CHOKEPOINT_BASELINE==='1';
 
 async function initPage(page,role,slot) {
-  if(relayOnly) return page.addInitScript(()=>{window.RTCPeerConnection=undefined});
+  if(relayOnly || relaySlots.includes(slot)) return page.addInitScript(()=>{window.RTCPeerConnection=undefined});
   await page.addInitScript(({delay,jitter,seed})=>{
     let pc,game,stalled;
     const Base=RTCPeerConnection,send=RTCDataChannel.prototype.send;
@@ -91,10 +97,10 @@ async function onDirect({host,players,wait,step}) {
         return link.route==='Sites' && link.relayRequests>b.relayRequests &&
           qa.state.tick>b.tick+10 && qa.state.ack>b.seq;
       },prior),
-      wait(host,slot=>{
+      wait(host,expected=>{
         const {peers}=qa.network();
-        return peers?.length===9 && peers.every(p=>p.peerRoute===(p.slot===slot?'Sites':'Direct'));
-      },slot),
+        return peers?.length===9 && peers.every(p=>p.peerRoute===(expected.includes(p.slot)?'Sites':'Direct'));
+      },[...relaySlots,slot]),
     ]);
     const fallbackMs=Math.round(performance.now()-start);
     step(kind+' and return to Direct');
@@ -112,8 +118,14 @@ async function onDirect({host,players,wait,step}) {
   return events;
 }
 
-async function onMixed({players,viewer,step}) {
+async function onMixed({players,viewer,step,host,proxy}) {
   step(relayOnly?'Sites connection stability':'mixed connection stability');
+  const counts=()=>host.evaluate(()=>{
+    const {hostBatches,batchedExchanges,singleExchanges}=qa.network();
+    return {hostBatches,batchedExchanges,singleExchanges};
+  });
+  const start=await counts();
+  proxy?.begin(faults/100);
   const begin=performance.now();
   let last=await read(players),viewerTick=await viewer.evaluate(()=>qa.state.tick);
   const firstTick=last[0].tick;
@@ -141,10 +153,21 @@ async function onMixed({players,viewer,step}) {
   const elapsedMs=performance.now()-begin,averageHz=Math.round((last[0].tick-firstTick)*10000/elapsedMs)/10;
   check(averageHz>55 && averageHz<65);
   check(last.slice(1).every(r=>Number.isFinite(r.rttMs) && Number.isFinite(r.jitterMs)));
+  const wire=proxy?.end();
+  const stop=await counts();
+  const batches=stop.hostBatches-start.hostBatches;
+  const items=stop.batchedExchanges-start.batchedExchanges;
+  const singles=stop.singleExchanges-start.singleExchanges;
+  const hostRelay=baseline?undefined:{batches,items,singles};
+  if(!baseline && (relayOnly || relaySlots.length)){
+    check(batches>0 && items>=2*batches);
+    check(items>singles);
+  }
+  if(faults)check(wire.injectedFailures>0);
   const links=last.slice(1).map(({slot,route,rttMs,jitterMs,inputP95Ms})=>({slot,route,rttMs,jitterMs,inputP95Ms}));
-  return {elapsedMs:Math.round(elapsedMs),samples,averageHz,maxStepP99Ms,maxHostUploadBps:maxHostUploadBps||undefined,
+  return {elapsedMs:Math.round(elapsedMs),samples,averageHz,wire,hostRelay,maxStepP99Ms,maxHostUploadBps:maxHostUploadBps||undefined,
     maxSlowestDirectP95Ms:relayOnly?undefined:maxSlowestDirectP95Ms,maxRelayP95Ms,links};
 }
 
-const report=await runScale({delay,jitter,seed,initPage,onDirect,onMixed,relayOnly});
+const report=await runScale({delay,jitter,seed,initPage,onDirect,onMixed,relayOnly,relaySlots});
 console.log(JSON.stringify({jitterMs:jitter,seed,baseline,...report}));

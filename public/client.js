@@ -186,7 +186,7 @@ function updateNetwork(now) {
     '\n'+t('Jitter','Gigue')+'  '+fmt(info.jitterMs)+' ms · Sites '+fmt(info.relayBytes/1024)+' KiB'+
     '\n'+connectionHealth(info,gap).label+' · 30 s')+
     (Number.isFinite(info.inputMedianMs)?'\n'+t('Input ACK','Commandes confirmées')+
-      '  '+fmt(info.inputMedianMs)+' / '+fmt(info.inputP95Ms)+' ms (p50 / p95)':'')+
+      '  '+fmt(info.inputMedianMs)+' / '+fmt(info.inputP95Ms)+' ms (p50 / p95) · 10 s':'')+
     (Number.isFinite(info.uploadBps)?'\n'+t('Upload','Envoi')+'  '+fmt(info.uploadBps*8/1e6,2)+' Mbit/s'+
         (info.directReconnects?' · '+t('Direct returns','Retours en direct')+' '+info.directReconnects:''):'')+
     (info.relayUnavailable?'\n'+t('Relay unavailable · Stay connected','Relais indisponible · Gardez la connexion'):'') : '';
@@ -195,7 +195,7 @@ function updateNetwork(now) {
     '\n'+t('Server','Serveur')+'  '+fmt(hz || null,1)+' Hz · '+fmt(p99 || null,2)+' ms p99'+
     '\n'+t('Snapshot age','État reçu il y a')+'  '+fmt(gap)+' ms'+
     (me?.alive ? '\n'+t('Pending','En attente')+'  '+predicted.pending+' · '+'Correction'+'  '+
-      fmt(predicted.correction*100,1)+' cm' : ''));
+      fmt(predicted.correction*100,1)+' cm' : '')+(roomUI?.inputMeter()??''));
   frames=0;
   meterAt=now;
 }
@@ -449,6 +449,7 @@ for (const name of ['keydown','keyup']) {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (name==='keydown' && !event.repeat) {
+        if (code==='F2' && !meter.hidden && event.shiftKey && roomUI?.saveInputs()) return;
         if (code==='KeyP') toggleShop();
         else {meter.hidden=!meter.hidden;frames=0;meterAt=performance.now();}
       }
@@ -630,6 +631,7 @@ function connect() {
   if (roomUI && request.type==='create') Object.assign(request,{lobby:true,...roomUI.preferences()});
   const ws = createSocket();
   socket = ws;
+  if(request.type==='create')roomUI?.hostDiscovery();
   ws.onopen = ()=>ws.send(JSON.stringify(request));
   ws.onmessage = event=>{
     if (ws!==socket || ws.readyState!==WebSocket.OPEN) return;
@@ -779,7 +781,8 @@ createView(playing,MATCH_ROUND_CONFIG,()=>session?.managing,nickname).then(async
   const {createMovementPrediction}=await import('/engine/simulation/prediction.js');
   prediction=createReconciliation(createMovementPrediction(window.__G.physics));
   if (sites) {
-    roomUI=createRoomUI({notice,t,session,send:sendControl,network:()=>socket?.diagnostics?.()});
+    roomUI=createRoomUI({notice,t,session,send:sendControl,
+      network:()=>socket?.diagnostics?.(),inputReport:()=>socket?.inputReport?.(),transport:()=>socket});
     routeLabel=document.createElement('span');
     routeLabel.className='path';
     el('.local-label').append(routeLabel);

@@ -2,22 +2,24 @@
 
 The Sites Worker calls `relay(request, env)` only on `POST /wire`. The Site's access policy is the outer boundary. The caller must enforce any additional authorization required for the hosted audience before dispatching. This endpoint assumes same-origin JSON requests with an Origin header. It has no discovery API and does not grant a game seat.
 
-A row represents one channel identified by a room UUID and the role `guest` or `spectator`. Each channel carries one latest outbound batch per side. The browser running the match owns the simulation and admission rules. Its game worker validates the invite or reconnect token even after a successful transport claim.
+A row represents one channel identified by a room UUID and a role of `guest`, `guest1` through `guest9`, or `spectator`. Each channel carries one latest outbound batch per side. The browser running the match owns the simulation and admission rules. Its game worker validates the invite or reconnect token even after a successful transport claim.
 
 ## Exchange
 
 Use independent 32-byte random secrets encoded as unpadded base64url. Send them only in the JSON body over HTTPS. Keep credentials, invitations, game commands and snapshots out of logs. The relay hashes access keys and invitation secrets before binding them to D1. It stores the supplied batch strings as received, so protect sensitive payloads on the client before submitting them.
 
-Every request includes `room`, `role`, `key` and `op`. A room uses the same host key for both roles. A peer key is unique to one role and invitation.
+Every request includes `room`, `key` and `op`. Put `role` in each batch item or at the top level of a single exchange. The host key is shared by the host’s mailboxes in this room. A peer key is unique to one role and invitation.
 
 | Operation | Sender | Additional fields | Effect |
 | --- | --- | --- | --- |
 | `offer` | Host | `invite` | Create a channel. A repeat keeps the claim and original five-minute invite deadline. A new invitation atomically replaces the peer and clears both inboxes. |
 | `claim` | Peer | `invite` | The first matching claim wins. A retry with its original peer key is idempotent. |
 | `x` | Either | `side` = `host` or `peer`, `seq`, `ack`, `data` | Exchange the latest cumulative batch in one D1 operation. |
+| `batch` | Host | `items` | Exchange up to ten unique numbered guests and a spectator combined. Each entry is authorized and acknowledged separately. |
+| `peek` | Host | `side`, `invite`, `ack` | Read a waiting channel without renewing its lease. |
 | `end` | Host | Optional `invite` | Delete just this channel. |
 
-Provide the current `invite` on host `x` and `end` requests to reject delayed requests after a replacement. Serialize changes to the offered invitation. All requests return JSON with caching disabled. Successful exchange replies contain the other side’s `seq`, `ack`, `data`, and a `connected` boolean indicating whether the channel has been claimed. The other operations return an empty object on success. Denied access returns 403. Database failure returns 503.
+Provide the current `invite` on host `x` and `end` requests to reject delayed requests after a replacement. Serialize changes to the offered invitation. All requests return JSON with caching disabled. Successful exchange replies contain the other side’s `seq`, `ack`, `data`, and a `connected` boolean indicating whether the channel has been claimed. A successful batch returns an ordered `items` array of exchange replies, with `null` for each unauthorized or expired mailbox. Each request item must contain only `role`, `invite`, `seq`, `ack` and `data`. The server verifies the entire shape and size before submitting any statements. The existing 200 KiB request limit and 64,000-byte data limit per seat apply. Batching groups the database round trip and still executes one statement per seat. Other successful operations except `peek` return an empty object. Denied single exchanges return 403. Database failure returns 503.
 
 Increase `seq` from 1 for every changed batch. Repeating a sequence cannot replace its bytes. Retain unacknowledged messages inside each newer batch and ignore duplicate delivery. The first `ack` is 0. Advance it only after accepting the other side’s batch. Preserve sequence counters when resuming the same channel. Bound each serialized `data` string to 64,000 UTF-8 bytes. The empty string is valid.
 

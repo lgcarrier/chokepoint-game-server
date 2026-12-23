@@ -32,7 +32,7 @@ export function screenGuard(wakeLock,report) {
   };
 }
 
-export function createRoomUI({notice,t,session,send,network}) {
+export function createRoomUI({notice,t,session,send,network,inputReport,transport}) {
   const panel=notice.querySelector('#private-panel');
   const guard=document.createElement('div');
   guard.hidden=true;
@@ -67,10 +67,20 @@ export function createRoomUI({notice,t,session,send,network}) {
       <label hidden>${t('Your seat','Votre place')}<select id="room-seat"></select></label>
     </div>
     <div id="room-roster" aria-live="off"></div>
-    <div id="room-check" hidden></div>
+    <div class="room-connection">
+      <div id="room-check" hidden></div>
+      <button type="button" id="room-internet" hidden aria-controls="room-discovery" aria-expanded="false"></button>
+    </div>
+    <div id="room-discovery" hidden>
+      <label><input type="checkbox" id="room-stun" autocomplete="off">
+        ${t('Allow Cloudflare STUN on this device','Autoriser le service STUN de Cloudflare sur cet appareil')}</label>
+      <p>${t('This can help connect different networks. Cloudflare sees your public IP and port. Other players choose separately. Sites handles all relay traffic.',
+        'Cette option peut relier des réseaux différents. Cloudflare voit votre adresse IP publique et votre port. Chaque joueur choisit pour son appareil. Sites assure tout le relais.')}</p>
+    </div>
     <button type="button" id="room-ready" aria-pressed="false"></button>
     <output id="room-countdown" hidden></output>
-    <p id="room-tip"></p>`;
+    <p id="room-tip"></p>
+    <button type="button" id="room-input-report" hidden>${t('Save input latency report','Enregistrer le rapport de latence')}</button>`;
   notice.insertBefore(card,panel);
   const inviteLabel=document.createElement('div');
   inviteLabel.className='player-invite-label';
@@ -79,6 +89,37 @@ export function createRoomUI({notice,t,session,send,network}) {
   const find=id=>card.querySelector('#room-'+id);
   const name=find('name'), team=find('team'), ready=find('ready'), path=find('path');
   const countdown=find('countdown');
+  const discovery=find('discovery'),toggle=find('internet'),stun=find('stun');
+  function revealDiscovery(show){
+    discovery.hidden=!show;
+    toggle.setAttribute('aria-expanded',String(show));
+  }
+  toggle.onclick=()=>{
+    revealDiscovery(discovery.hidden);
+    // In a ten-seat lobby keep the disclosure and the Ready button visible.
+    if(!discovery.hidden)ready.scrollIntoView({block:'nearest'});
+  };
+  function syncDiscovery(){
+    const socket=transport?.();
+    toggle.hidden=!socket?.discoveryAvailable || session.role==='spectator';
+    if(toggle.hidden){revealDiscovery(false);return}
+    stun.checked=socket.discoveryEnabled;
+    const label=stun.checked?t('Internet Direct · on','Direct par Internet · activé'):
+      t('Internet Direct','Direct par Internet');
+    if(toggle.textContent!==label)toggle.textContent=label;
+  }
+  stun.onchange=()=>{
+    transport()?.setDiscovery(stun.checked);
+    syncDiscovery();
+  };
+  function hostDiscovery(){
+    try {
+      const key='frimas.discovery.launch';
+      const age=Date.now()-Number(sessionStorage.getItem(key));
+      sessionStorage.removeItem(key);
+      if(age>=0 && age<180000)transport()?.setDiscovery(true);
+    }catch{/* Use the in-room controls when storage is unavailable. */}
+  }
   const host=t('Host','Hôte'),guest=t('Guest','Invité');
   const roleName=role=>role==='host' ? host : guest;
   const local=()=>lobby?.players.find(p=>format ? p.slot===slot : p.role===session.role);
@@ -254,16 +295,40 @@ export function createRoomUI({notice,t,session,send,network}) {
   panel.insertBefore(healthPanel,manager);
   let monitor=hostMonitor(),remote=[],receivedAt=-Infinity,sharedAt=-Infinity,lastShared='';
   let readout='',liveLinks=[];
-  const report=healthPanel.querySelector('#room-report');
-  report.onclick=()=>{
-    if(!monitor.sampled)return;
-    const file=new Blob([JSON.stringify(monitor.report(),null,2)+'\n'],{type:'application/json'});
+  function download(data,filename){
+    const file=new Blob([JSON.stringify(data,null,2)+'\n'],{type:'application/json'});
     const a=document.createElement('a');
-    a.download='frimas-network.json';
+    a.download=filename;
     a.href=URL.createObjectURL(file);
     a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  }
+  healthPanel.querySelector('#room-report').onclick=()=>{
+    if(monitor.sampled)download(monitor.report(),'frimas-network.json');
   };
+  const guestInputs=()=>session.role==='guest'?inputReport?.():undefined;
+  function saveInputs(){
+    const data=guestInputs();
+    if(!data?.routes.length)return false;
+    download(data,'frimas-input.json');
+    return true;
+  }
+  const saveButton=find('input-report');
+  saveButton.onclick=saveInputs;
+  function inputMeter(){
+    const data=guestInputs();
+    if(!data?.routes.length)return '';
+    let stalls=0,late=0;
+    const paths=data.routes.map(link=>{
+      stalls+=link.stalls;
+      late+=link.late;
+      return routeName(link.route)+' '+(link.ackP95Ms===null?'–':link.ackP95Ms+' ms');
+    });
+    return '\n'+t('Input p95 since joining','Délai p95 depuis la connexion')+
+      '\n'+paths.join(' · ')+
+      '\n'+t('Stalls ≥1 s','Pauses ≥1 s')+'  '+stalls+' · '+t('Late >3 s','Retards >3 s')+'  '+late+
+      '\n'+t('Shift + F2 · Save local report','Maj + F2 · Enregistrer le rapport local');
+  }
   const quality=health=>({
     checking:t('Checking','Vérification'),weak:t('Unstable','Instable'),
     stalled:t('No response','Sans réponse'),good:t('Good','Bonne')
@@ -314,6 +379,7 @@ export function createRoomUI({notice,t,session,send,network}) {
   function refreshPath() {
     if(confirmUntil && confirmUntil<performance.now())resetRelease();
     if (card.hidden) return;
+    syncDiscovery();
     const info=network();
     const via=route(info);
     const lag=Number.isFinite(info?.rttMs) && via!=='Host' ? ' · '+Math.round(info.rttMs)+' ms' : '';
@@ -454,6 +520,7 @@ export function createRoomUI({notice,t,session,send,network}) {
     }
     if(isHost && format)panel.hidden=false;
     if(isHost && ended)paintHealth();
+    saveButton.hidden=!ended || !guestInputs()?.routes.length;
     if (isHost && !format) {
       const peer=lobby.players[1];
       panel.hidden=false;
@@ -463,7 +530,7 @@ export function createRoomUI({notice,t,session,send,network}) {
     refreshPath();
   }
   return {
-    preferences,display,sample,seatError,
+    preferences,display,sample,seatError,inputMeter,saveInputs,hostDiscovery,
     links(packet){
       if(session.role==='host' || !format || !lobby || lobby.stage==='playing')return;
       remote=lobbyLinks(packet.links);
@@ -472,6 +539,9 @@ export function createRoomUI({notice,t,session,send,network}) {
     },
     welcome(packet){
       mode=packet.mode;fair=packet.fairPlay===true;lobby=undefined;
+      // A transport reconnect in this document keeps the local selection.
+      // Opening a new invitation or reloading starts with discovery off.
+      if(stun.checked && session.role==='guest')transport()?.setDiscovery(true);
       slot=packet.slot;format=packet.format;
       pending=false;remote=[];sharedAt=receivedAt=-Infinity;lastShared='';
       error.hidden=true;

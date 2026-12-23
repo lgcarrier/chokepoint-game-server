@@ -1,7 +1,8 @@
 // One match per host tab. Only this adapter knows how the private Sites
 // mailbox works. The game and renderer continue to speak the Phase 7 protocol.
 import {ExchangeWindow, InputClock, UploadWindow, linkHealth} from './quality.js';
-import {openDirect,serveDirect} from './direct.js';
+import {openDirect,serveDirect,retainCandidate} from './direct.js';
+import {HostRelay} from './relay-batch.js';
 
 const encode=new TextEncoder(),decode=new TextDecoder();
 function b64(bytes) {
@@ -40,10 +41,10 @@ async function register(info){
 // A fourth field on admission tuples lets older clients retain the original
 // JSON format. Only gameplay batches can be compressed, never credentials,
 // SDP, lobby or other control packets. Bound expansion even after decryption.
-const COMPACT=1, DEFLATE=2, RTC=4, PULSE=8, BINARY=16;
+const COMPACT=1, DEFLATE=2, RTC=4, PULSE=8, BINARY=16, TRICKLE=32;
 const capabilities=allowDirect=>COMPACT |
   (globalThis.CompressionStream && globalThis.DecompressionStream ? DEFLATE : 0) |
-  (allowDirect ? RTC|PULSE|BINARY : 0);
+  (allowDirect ? RTC|PULSE|BINARY|TRICKLE : 0);
 
 // A negotiated Direct frame carries precisely the same encrypted payload
 // as the relay, without a base64 conversion at either end. Preserve the
@@ -350,13 +351,14 @@ export class Channel {
       return tuple;
     });
   }
-  // Only an admitted host initiates. No external ICE servers. A generation
-  // fences late offers, answers, timers and async callbacks after reconnect.
+  // Only an admitted host initiates. A generation fences late offers,
+  // answers, timers and asynchronous callbacks after reconnect.
   admit(id){
     if(this.peerId===id)return;
     this.peerId=id;
     this.attempts=0;
     this.hadDirect=false;
+    this.nextRefresh=this.nextFastRefresh=0;
     void this.negotiate(id);
   }
   leave(){
@@ -391,18 +393,55 @@ export class Channel {
       this.retryAt=performance.now()+wait;
     }
   }
+  setDiscovery(enabled){
+    const next=enabled===true && !!this.rtc;
+    if(next===!!this.discovery)return;
+    this.discovery=next;
+    if(this.direct)return;
+    // Do not keep gathering on a disabled link. A live, established
+    // connection stays up. Its next attempt uses the new setting.
+    if(!next && this.pc && this.attemptDiscovery)this.disconnectRTC(this.host);
+    this.refreshDirect(true);
+  }
+  refreshDirect(fast=false){
+    // A changed network may be reachable while a previous route is in
+    // backoff. Only the host can start ICE. Never interrupt a healthy path
+    // or let repeated wake events churn a new connection attempt.
+    const now=performance.now();
+    if(this.dead || !this.rtc || !this.peerId || !this.generation || this.direct ||
+        !(this.features & RTC) || (!this.host && !(this.features & TRICKLE)))return;
+    if(fast){
+      if(now<this.nextFastRefresh)return;
+      this.nextFastRefresh=now+5000;
+    }else if(now<this.nextRefresh || (this.pc && now-this.negotiatingSince<2500))return;
+    this.nextRefresh=now+15_000;
+    if(this.host){
+      if(this.pc)this.disconnectRTC();
+      const due=now+100+45*(this.slot??0);
+      this.retryAt=this.retryAt?Math.min(this.retryAt,due):due;
+    }else{
+      this.send(this.peerId,{type:'rtc',retry:true,fast,generation:this.generation});
+    }
+  }
   negotiate(id,offer,generation){
     if(this.dead || !this.rtc || id!==this.peerId || (this.features && !(this.features & RTC)) ||
         !!offer===this.host || (this.host && this.pc))return;
     if(this.pc)this.disconnectRTC();
     this.retryAt=0;
     this.generation=this.host?this.generation+1:generation;
+    this.negotiatingSince=performance.now();
+    this.remoteCandidates=new Set();
+    const trickle=!!(this.features & TRICKLE);
     let pc;
     const fail=()=>{if(this.pc===pc)this.disconnectRTC(true)};
     const event=(type,value)=>{
       if(this.dead || this.pc!==pc)return;
       if(type==='failed')return fail();
       if(type==='signal')return this.send(id,{type:'rtc',sdp:value,generation:this.generation});
+      if(type==='candidate'){
+        if(trickle && !this.direct)this.send(id,{type:'rtc',candidate:value,generation:this.generation});
+        return;
+      }
       if(type==='probes'){this.probes=value;return}
       if(type==='pressure'){this.pressuredUntil=performance.now()+750;return}
       if(type==='open'){
@@ -433,12 +472,27 @@ export class Channel {
       }catch{fail()}
     };
     try{
-      pc=this.pc=this.rtc({offer,pulse:!!(this.features & PULSE)},event);
+      this.attemptDiscovery=this.discovery===true && !!(this.features & RTC);
+      pc=this.pc=this.rtc({offer,pulse:!!(this.features & PULSE),trickle,discovery:this.attemptDiscovery},event);
       this.rtcTimer=setTimeout(fail,9000);
     }catch{this.disconnectRTC(true)}
   }
-  signal(id,{sdp,generation=1}){
-    if(id!==this.peerId || !Number.isSafeInteger(generation)||generation<1 ||
+  signal(id,{sdp,candidate,retry,fast,generation}){
+    if(this.dead || !this.rtc || id!==this.peerId)return;
+    if(candidate!==undefined || retry!==undefined){
+      if(!(this.features & TRICKLE) || !this.generation || generation!==this.generation ||
+          this.direct || sdp!==undefined)return;
+      if(retry!==undefined){
+        // A peer may ask for a retry but never chooses the local ICE config.
+        if(this.host && retry===true && candidate===undefined)this.refreshDirect(fast===true);
+      }else if(this.pc && retainCandidate(this.remoteCandidates,candidate)){
+        this.pc.candidate(candidate);
+      }
+      return;
+    }
+    // Original peers without generation tags always used the first offer.
+    if(generation===undefined)generation=1;
+    if(!Number.isSafeInteger(generation)||generation<1 ||
        typeof sdp!=='string'||sdp.length>12000||!sdp.startsWith('v=0')||/\nm=(?:video|audio) /.test(sdp))return;
     if(!this.host){
       if(generation>this.generation)void this.negotiate(id,sdp,generation);
@@ -472,11 +526,14 @@ export class Channel {
         if(events.length)packet.events=events.splice(0).concat(packet.events);
         if(equipment.length)packet.equipment=equipment.splice(0).concat(packet.equipment);
       }
+      // Expose the host's Direct policy inside the guest welcome callback.
+      // On the host the callback first releases the previous occupant.
+      if(!this.host && packet?.type==='welcome')
+        this.features=Number.isInteger(features)?features&capabilities(this.rtc):0;
       this.onpacket(id,packet);
       if(this.dead)return;
-      if(admission.has(packet?.type) && id===(this.host?this.id:this.peerId)){
+      if(this.host && id===this.id && admission.has(packet?.type))
         this.features=Number.isInteger(features)?features&capabilities(this.rtc):0;
-      }
     }
   }
   async poll(){
@@ -571,6 +628,8 @@ export class Channel {
       let result,decoded;
       try{
         if(io)({result,decoded}=await io.run(body,batch,this.features,this.stats,this.upload));
+        else if(this.hostRelay && !fast && !idle && this.playing)
+          result=await this.hostRelay.exchange(body,this.stats,this.upload);
         else result=await api(body,false,this.stats,this.upload);
         this.exchanges.record(performance.now(),false);
       }catch(error){
@@ -627,6 +686,7 @@ export class BrowserRoom {
   constructor(socket,allowDirect=new URL(location.href).searchParams.get('relay')!=='1',rtc){
     this.key=secret();this.socket=socket;this.channels=new Map();
     this.allowDirect=allowDirect;this.rtc=rtc;
+    this.relay=new HostRelay(api,()=>this.relayPeers());
     this.worker=new Worker('/local/frimas-worker.js');
     this.worker.onerror=()=>socket.reject('workerFailed');
     // Observe only local queue timing. No resource names leave the host.
@@ -683,12 +743,16 @@ export class BrowserRoom {
     if(entry.nextHopProtocol?.startsWith('http/1') || queue>45)
       this.limitedUntil=performance.now()+2000;
   }
-  relayLimit(now){
-    if(!(now<this.limitedUntil))return 4;
+  relayPeers(){
     let peers=0;
     for(const ch of this.channels.values()){
       if(!ch.direct && ch.peerId && !ch.silent && !ch.dead)peers++;
     }
+    return peers;
+  }
+  relayLimit(now){
+    if(!(now<this.limitedUntil))return 4;
+    const peers=this.relayPeers();
     return peers>=4?1:peers>=2?2:4;
   }
   workerSend(type,id,role,packet,slot){this.worker.postMessage({type,id,role,packet,slot})}
@@ -729,7 +793,10 @@ export class BrowserRoom {
       leave();
     });
     ch.slot=slot;
-    ch.relayLimit=now=>this.relayLimit(now);
+    ch.setDiscovery(this.discovery);
+    if(this.format)ch.hostRelay=this.relay;
+    // A combined request occupies one socket for the entire group.
+    ch.relayLimit=now=>!ch.io && ch.hostRelay?.enabled()?4:this.relayLimit(now);
     this.channels.set(key,ch);ch.start();
   }
   unavailable(key,slot){
@@ -794,11 +861,16 @@ export class BrowserRoom {
     // Preserve the HUD's single-link reading using the slowest active
     // guest. The room shows each individual path and the combined totals.
     const slow=peers.reduce((a,b)=>!a || (b.rttMs??0)>(a.rttMs??0)?b:a,null);
-    const info={...slow,peers,uploadBps};
+    const info={...slow,peers,uploadBps,hostBatches:this.relay?.batches??0,
+      batchedExchanges:this.relay?.items??0,singleExchanges:this.relay?.singles??0};
     for(const key of ['relayBytes','relayUploaded','relayRequests','relayFailures','directBytes',
       'directDrops','directReconnects','pacedStates','coalescedStates'])
       info[key]=peers.reduce((sum,p)=>sum+p[key],0);
     return info;
+  }
+  setDiscovery(enabled){
+    this.discovery=this.allowDirect && enabled===true;
+    for(const ch of this.channels.values())ch.setDiscovery(this.discovery);
   }
   wake(){for(const ch of this.channels.values())wakeLink(ch)}
   shutdown(reason='cancelled'){
@@ -815,6 +887,7 @@ export class BrowserRoom {
 // are unavailable, use the same BrowserRoom in the page before admission.
 class HostProxy {
   constructor(socket,allowDirect) {
+    this.allowDirect=allowDirect;
     this.links=new Set();
     const worker=this.worker=new Worker('/local/relay-worker.js',{type:'module',name:'Frimas host'});
     const fallback=()=>{
@@ -822,14 +895,18 @@ class HostProxy {
       if(this.started)return socket.reject('workerFailed');
       this.stopping=true;
       worker.terminate();
-      socket.owner=new BrowserRoom(socket);
+      socket.owner=new BrowserRoom(socket,allowDirect);
+      socket.owner.setDiscovery(socket.discoveryEnabled);
     };
     worker.onerror=event=>{event.preventDefault();fallback()};
     worker.onmessage=({data})=>{
       if(this.stopping)return;
       switch(data.type){
         case 'direct':
-          if(allowDirect)serveDirect(data.port,data.options,this.links);
+          // Recheck locally in case the user opted out while the Worker
+          // was sending its next attempt to this window.
+          if(allowDirect)serveDirect(data.port,{...data.options,
+            discovery:socket.discoveryEnabled && data.options.discovery===true},this.links);
           else data.port.close();
           break;
         case 'ready':
@@ -847,6 +924,7 @@ class HostProxy {
   }
   send(packet){this.worker.postMessage({type:'packet',packet})}
   diagnostics(){return this.stats}
+  setDiscovery(enabled){this.worker.postMessage({type:'discovery',enabled})}
   wake(){this.worker.postMessage({type:'wake'})}
   shutdown(){
     if(this.stopping)return;
@@ -863,6 +941,7 @@ class HostProxy {
 function wakeLink(ch) {
   if(ch && !ch.dead){
     ch.next=ch.retryRelayAt=0;
+    ch.refreshDirect();
     ch.flush();
   }
 }
@@ -881,7 +960,23 @@ export class MatchTransport {
       this.owner??=new BrowserRoom(this);
     }
     else queueMicrotask(()=>this.opened());
+    // Browsers can switch interfaces without going offline. Leave the
+    // existing online and visibility handlers as the portable fallback.
+    this.network=globalThis.navigator?.connection;
+    this.changedNetwork=()=>this.wake();
+    this.network?.addEventListener?.('change',this.changedNetwork);
   }
+  get discoveryAvailable(){
+    if(this.readyState===3 || !globalThis.RTCPeerConnection)return false;
+    return this.owner?!!this.owner.allowDirect:!!(this.channel?.features & RTC);
+  }
+  get discoveryEnabled(){return this.discoveryAvailable && this.discovery===true}
+  setDiscovery(enabled){
+    this.discovery=enabled===true && this.discoveryAvailable;
+    if(this.readyState!==3)(this.owner??this.channel)?.setDiscovery(this.discovery);
+    return this.discovery;
+  }
+  inputReport(){return this.inputs.report(performance.now())}
   get route(){return this.owner?'Host':this.channel?.direct?'Direct':'Sites'}
   diagnostics(){
     const ch=this.owner ?? this.channel;
@@ -901,6 +996,7 @@ export class MatchTransport {
   reject(code){this.deliver({type:'error',code});this.closed()}
   closed(){
     if(this.readyState===3)return;
+    this.network?.removeEventListener?.('change',this.changedNetwork);
     clearTimeout(this.handshake);this.readyState=3;this.channel?.stop();this.owner?.shutdown();this.onclose?.();
   }
   close(){
@@ -910,7 +1006,7 @@ export class MatchTransport {
   }
   send(text){
     const packet=JSON.parse(text);
-    if(packet.type==='input')this.inputs.record(packet.seq,performance.now());
+    if(packet.type==='input')this.inputs.record(packet.seq,performance.now(),this.route);
     if(this.owner)return this.owner.send(packet);
     if(this.channel)return this.channel.send(this.id,packet);
     if(!this.joining){this.joining=true;void this.join(packet)}
@@ -924,7 +1020,9 @@ export class MatchTransport {
     const name='frimas.channel.'+role+'.'+room;
     try {
       const saved=packet.type==='resume'?JSON.parse(sessionStorage.getItem(name)):null;
-      const info=saved||{key:secret(),room,role,invite:packet.invite};
+      // Stored return tickets contain credentials, never connection policy.
+      const info=saved?{room:saved.room,role:saved.role,invite:saved.invite,key:saved.key}:
+        {key:secret(),room,role,invite:packet.invite};
       if(!info.invite || info.role!==role || info.room!==room)return this.reject('hostGone');
       if(!saved)await register({...info,op:'claim'});
       if(this.readyState!==1)return;
