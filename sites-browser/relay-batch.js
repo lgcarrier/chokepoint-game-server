@@ -13,11 +13,25 @@ export class HostRelay {
     this.batches=0;
     this.items=0;
     this.singles=0;
+    this.inFlight=0;
+    this.dispatchedAt=-Infinity;
   }
   enabled(){return !this.disabled && performance.now()>=this.resumeAt && this.active()>1}
-  single(job){
+  // When HTTP is slow, enforcing four outstanding exchanges independently
+  // on ten channels can still enqueue forty requests. Wait *before* sealing
+  // replaceable poses so late links rejoin the next wave. Leave space for
+  // controls, lease renewals and an occasional retry on a stuck network.
+  busy(now){
+    if(!this.enabled() || this.jobs.size)return false;
+    const age=now-this.dispatchedAt;
+    return (this.inFlight>=4 && age<350) || (this.inFlight>=2 && age<32);
+  }
+  async single(job){
     this.singles++;
-    return this.request(job.body,false,job.stats,job.upload);
+    this.inFlight++;
+    this.dispatchedAt=performance.now();
+    try{return await this.request(job.body,false,job.stats,job.upload)}
+    finally{this.inFlight--}
   }
   exchange(body,stats,upload) {
     const {room,key,role,invite,seq,ack,data}=body;
@@ -57,6 +71,8 @@ export class HostRelay {
   async dispatch(body,jobs){
     const meter={relayRequests:0,relayBytes:0,relayUploaded:0};
     const sentAt=performance.now();
+    this.inFlight++;
+    this.dispatchedAt=sentAt;
     this.batches++;
     this.items+=jobs.length;
     try{
@@ -84,6 +100,8 @@ export class HostRelay {
         const share=Math.floor(overhead/(jobs.length-i));
         overhead-=share;
         job.stats.relayBytes+=sizes[i]+share;
+        job.stats.httpMs=meter.httpMs;
+        job.stats.serviceMs=meter.serviceMs;
         const value=result.items[i];
         if(value===null)job.reject(Object.assign(Error('Seat unavailable'),{status:403}));
         else job.resolve(value);
@@ -104,6 +122,6 @@ export class HostRelay {
         }
         for(const job of jobs)job.reject(error);
       }
-    }
+    }finally{this.inFlight--}
   }
 }

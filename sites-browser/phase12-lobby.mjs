@@ -54,6 +54,19 @@ try {
     const box=document.querySelector('.local-notice');
     return box.scrollHeight<=box.clientHeight+1;
   }));
+  stage='ten recommendations, stable ready state';
+  await host.click('#room-compare');
+  await host.click('#room-probe');
+  await Promise.all(peers.map((page,i)=>page.evaluate(i=>qa.send({type:'hostCheck',rtt:30+i,jitter:8,kbps:8100+i}),i)));
+  await wait(()=>document.querySelectorAll('#room-rank>div').length===10);
+  check(await host.locator('#room-rank .preferred').count()===1);
+  check(await host.locator('#room-roster .confirmed').count()===9);
+  await capture('ten-volunteers');
+  check(await host.evaluate(()=>{
+    const box=document.querySelector('.local-notice');
+    return box.scrollHeight<=box.clientHeight+1;
+  }));
+  await host.click('#room-finish');
   stage='full roster swap';
   await host.click('#room-edits summary');
   await host.selectOption('#room-source','1');

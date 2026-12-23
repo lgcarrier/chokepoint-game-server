@@ -25,6 +25,12 @@ Increase `seq` from 1 for every changed batch. Repeating a sequence cannot repla
 
 Keep exchanging while waiting for a guest. Sixty seconds without a host offer or exchange expires the channel even if a peer continues polling. Expired rows become inaccessible immediately. Each new offer removes up to 32 expired rows. At most 128 channel rows coexist. This storage guard does not establish live match capacity. Closing the host tab stops the simulation.
 
+## Phase 14 local diagnostics
+
+The browser measures the complete HTTP exchange. A numeric `Server-Timing` metric named `relay` measures time spent inside the exchange handler, including the database call. A missing metric is unknown. The two durations overlap.
+
+An independent same-origin `POST /host-check` accepts only an empty body or 128 KiB of synthetic data with type `application/octet-stream`. The handler counts bytes up to the cap, discards the body and returns 204. It has no D1 or R2 access and takes no room, seat or invitation parameters. The voluntary lobby comparison sends three rounded measurements to the host through the normal match channel.
+
 ## Validation
 
 Run `node --test sites-relay/relay.test.mjs` with Node 25. The tests use an isolated in-memory SQLite database through `local-db.mjs`. The deployed D1 schema is managed by the Sites checkout’s Drizzle migration. Keep `schema.sql` in sync for these local tests. Bundle only `relay.js` into the Worker. The test adapter does not simulate D1 placement, production queries per second, or internet latency.

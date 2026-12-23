@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {chromium} from 'playwright';
 import {previewOrigin,startWireProxy} from './preview-proxy.mjs';
 
-const network=/^\/local\/(bridge|direct|quality|frimas-worker|relay-worker|relay-batch)\.js$/;
+const network=/^\/local\/(bridge|direct|quality|frimas-worker|relay-worker|relay-batch|codec)\.js$/;
 const format={ops:5,mrc:5,bots:false};
 const returning=5;
 const wait=(page,condition,arg)=>page.waitForFunction(condition,arg,{timeout:30000,polling:60});

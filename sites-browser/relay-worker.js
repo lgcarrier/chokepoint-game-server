@@ -24,7 +24,8 @@ function host(allowDirect){
   },150);
   self.onmessage=({data})=>{
     if(data.type==='packet')owner.send(data.packet);
-    if(data.type==='wake')owner.wake();
+    if(data.type==='wake')owner.wake(data.changed);
+    if(data.type==='retryDirect')owner.retryDirect();
     if(data.type==='discovery')owner.setDiscovery(data.enabled);
     if(data.type==='shutdown'){
       clearInterval(timer);
@@ -47,7 +48,7 @@ self.onmessage=async({data:{type,allowDirect,id,info,side,features,body,list}})=
     const result=await api(body,false,stats);
     const decoded=result.data ? await link.open(result.data,result.seq) : [];
     delete result.data;
-    postMessage({id,result,decoded,bytes:stats.relayBytes,uploaded:stats.relayUploaded});
+    postMessage({id,result,decoded,httpMs:stats.httpMs,serviceMs:stats.serviceMs,bytes:stats.relayBytes,uploaded:stats.relayUploaded});
   }catch(error){
     postMessage({id,failed:true,status:error.status,bytes:stats.relayBytes,uploaded:stats.relayUploaded});
   }

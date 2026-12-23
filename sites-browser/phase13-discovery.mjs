@@ -79,6 +79,11 @@ try{
     return bounds.bottom<=box.bottom+1;
   }));
   await capture(guest,'guest-opt-in');
+  stage='retry without granting discovery';
+  const attempts=await guest.evaluate(()=>iceCheck.plain);
+  await guest.click('#room-retry');
+  await guest.waitForFunction(prior=>iceCheck.plain>prior,attempts);
+  check(await guest.evaluate(()=>!iceCheck.opted && window.__localMatch.network.route==='Sites'));
   stage='independent guest opt-in and recovery';
   await guest.check('#room-stun');
   await guest.waitForFunction(()=>window.iceCheck.opted>0 && window.__localMatch.network.route==='Direct');

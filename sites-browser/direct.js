@@ -13,6 +13,27 @@ export function retainCandidate(set,value){
   return true;
 }
 
+// Inspect the selected route locally. A gathered public candidate by
+// itself says nothing about the path actually used. Never publish the
+// candidate, its address, identifiers or the browser's raw stats report.
+async function selectedPath(pc){
+  const pair=pc.sctp?.transport?.iceTransport?.getSelectedCandidatePair?.();
+  let local=pair?.local?.type,remote=pair?.remote?.type;
+  if(!local || !remote){
+    const stats=await pc.getStats?.();
+    if(!stats)return;
+    const rows=[...stats.values()];
+    const id=rows.find(s=>s.type==='transport' && s.selectedCandidatePairId)?.selectedCandidatePairId;
+    const nominated=rows.filter(s=>s.type==='candidate-pair' && s.nominated && s.state==='succeeded');
+    const selected=id?stats.get(id):nominated.length===1?nominated[0]:null;
+    if(!selected)return;
+    local=stats.get(selected.localCandidateId)?.candidateType;
+    remote=stats.get(selected.remoteCandidateId)?.candidateType;
+  }
+  if(local==='host' && remote==='host')return 'host';
+  if([local,remote].every(type=>['host','srflx','prflx'].includes(type)))return 'mapped';
+}
+
 export function openDirect({offer,pulse,trickle,discovery},report) {
   // The local player opts into address discovery per device. An SDP,
   // invitation, or peer cannot select an endpoint or turn this on.
@@ -25,6 +46,13 @@ export function openDirect({offer,pulse,trickle,discovery},report) {
   pc.onconnectionstatechange=()=>{
     if(['failed','closed','disconnected'].includes(pc.connectionState))fail();
   };
+  let inspection=0;
+  function inspectPath(){
+    const current=++inspection;
+    void selectedPath(pc).then(path=>{
+      if(!closed && current===inspection)report('path',path);
+    }).catch(()=>{}); // Optional metrics cannot take down the game channel.
+  }
   function probeNow(){
     if(closed || !probe || dc?.readyState!=='open')return;
     const now=performance.now();
@@ -42,7 +70,13 @@ export function openDirect({offer,pulse,trickle,discovery},report) {
     if(channel.label!=='frimas'||dc){channel.close();return}
     dc=channel;
     dc.binaryType='arraybuffer';
-    dc.onopen=()=>{if(!closed){report('open');probeNow()}};
+    dc.onopen=()=>{
+      if(closed)return;
+      report('open');
+      probeNow();
+      pc.sctp?.transport?.iceTransport?.addEventListener?.('selectedcandidatepairchange',inspectPath);
+      inspectPath();
+    };
     dc.onerror=dc.onclose=fail;
     dc.onmessage=({data})=>{
       if(closed)return;

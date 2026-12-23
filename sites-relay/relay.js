@@ -177,6 +177,33 @@ async function exchange(db,p) {
   return reply(result ? 200 : 403);
 }
 
+// A voluntary pre-match upload check. Read and discard exactly one empty
+// ping or one 128 KiB synthetic sample. No echo, database access or storage.
+export async function hostCheck(request) {
+  const url=new URL(request.url);
+  if(url.pathname!=='/host-check' || url.search)return reply(404);
+  if(request.method!=='POST')return reply(405);
+  if(request.headers.get('origin')!==url.origin)return reply(403);
+  if(request.headers.get('content-type')!=='application/octet-stream')return reply(415);
+  const cap=128*1024;
+  if(Number(request.headers.get('content-length'))>cap)return reply(413);
+  let bytes=0;
+  if(request.body){
+    const reader=request.body.getReader();
+    try{
+      for(;;){
+        const {done,value}=await reader.read();
+        if(done)break;
+        bytes+=value.byteLength;
+        if(bytes>cap){await reader.cancel();return reply(413)}
+      }
+    }catch{return reply(400)}
+    finally{reader.releaseLock()}
+  }
+  if(bytes && bytes!==cap)return reply(400);
+  return new Response(null,{status:204,headers:{'Cache-Control':'private, no-store'}});
+}
+
 export async function relay(request,env) {
   const url=new URL(request.url);
   if (url.pathname!=='/wire' || url.search) return reply(404);
@@ -186,6 +213,11 @@ export async function relay(request,env) {
     return reply(415);
   const p=await readBody(request);
   if (!p || typeof p!=='object' || Array.isArray(p)) return reply(400);
-  try { return await exchange(env.DB,p); }
+  try {
+    const start=performance.now();
+    const response=await exchange(env.DB,p);
+    response.headers.set('Server-Timing','relay;dur='+Math.round(performance.now()-start));
+    return response;
+  }
   catch { return reply(503); } // Never expose database errors or request bodies.
 }

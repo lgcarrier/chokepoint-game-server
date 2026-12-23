@@ -213,11 +213,11 @@ test('custom relay moves promptly while sending commands, then returns to idle c
   clock.now=15;
   ch.send(id,{type:'input',seq:1,input:{forward:1,yaw:0,pitch:0}});
   await ch.poll();
-  assert.equal(ch.next-clock.now,42);
-  clock.now+=100;
+  assert.equal(ch.next-clock.now,30); // Initial edge before measuring HTTP.
+  clock.now+=130;
   ch.send(id,{type:'input',seq:2,input:{forward:1,yaw:0,pitch:0}});
   await ch.poll();
-  assert.equal(ch.next-clock.now,42);
+  assert.equal(ch.next-clock.now,35); // A steady hold uses fewer requests.
   clock.now+=200;
   await ch.poll();
   assert.equal(ch.next-clock.now,72);
@@ -246,6 +246,16 @@ test('relay jitter alone never slows a custom host, severe queue pressure can',a
   await ch.poll();
   assert.equal(ch.lastDispatch,180);
   assert.equal(ch.pending.length,0);
+  ch.httpAverage=150; // A measured spare pipeline slot despite a slow ACK.
+  clock.now=230;
+  ch.send(id,snapshot(12));
+  await ch.poll();
+  assert.equal(ch.lastDispatch,230);
+  ch.httpAverage=210;
+  clock.now=280;
+  ch.send(id,snapshot(15));
+  await ch.poll();
+  assert.equal(ch.lastDispatch,230);
 });
 
 test('host relay budget tracks active mailboxes, socket queueing and multiplexed recovery',t=>{

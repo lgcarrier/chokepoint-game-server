@@ -91,6 +91,39 @@ test('sustained batch failure returns to individual mailboxes before probing gro
   assert.deepEqual(requests.map(req=>req.op),['batch','batch','batch','x','batch']);
 });
 
+test('slow host batches share a dispatch budget and never block stuck-link retries',async t=>{
+  let now=0;
+  const finish=[];
+  t.mock.method(performance,'now',()=>now);
+  const host=new HostRelay(async(body,_,meter)=>{
+    meter.relayUploaded=JSON.stringify(body).length;
+    const items=body.items.map(message);
+    meter.relayBytes=meter.relayUploaded+JSON.stringify({items}).length;
+    await new Promise(done=>finish.push(done));
+    return {items};
+  },()=>2);
+  const send=i=>host.exchange({room:'room',key:'host',role:'guest'+i,invite:'seat'+i,seq:1,ack:0,data:''},
+    {relayBytes:0,relayRequests:0,relayUploaded:0},new UploadWindow());
+  const jobs=[];
+  for(let i=0;i<4;i++){
+    now=i*50;
+    assert.equal(host.busy(now),false);
+    jobs.push(send(1));
+    assert.equal(host.busy(now),false);
+    jobs.push(send(2));
+    assert.equal(host.inFlight,i+1);
+    if(i>0)assert.equal(host.busy(now+25),true);
+  }
+  assert.equal(host.busy(now+65),true);
+  assert.equal(host.busy(now+351),false);
+  finish[1]();
+  await jobs[2];
+  assert.equal(host.busy(now+65),false);
+  for(const done of finish)done();
+  await Promise.all(jobs);
+  assert.equal(host.inFlight,0);
+});
+
 test('batch splits before 200 KiB and never repeats a seat or waits on an absent one',async t=>{
   const {send,requests}=setup(t,b=>Response.json(b.op==='batch'?{items:b.items.map(message)}:message(b)));
   const values=await Promise.all([0,1,2,3,4,4].map((i,n)=>send(i,n+1,'a'.repeat(64000))));

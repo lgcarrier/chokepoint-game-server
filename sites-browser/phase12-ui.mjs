@@ -76,7 +76,27 @@ try{
   }
   check(await guest.locator('#room-manager').isHidden());
   await capture(host,'host');
+  stage='two volunteers and one private recommendation';
   await guest.setViewportSize({width:390,height:844});
+  for(const p of [host,guest]){
+    await p.click('#room-compare');
+    await p.click('#room-probe');
+  }
+  await host.locator('#room-rank .preferred').waitFor();
+  check(await host.locator('#room-rank>div').count()===2);
+  check((await host.innerText('#room-rank')).includes('Flocon'));
+  check((await guest.innerText('#room-progress')).includes('Sent to host'));
+  check(await guest.locator('#room-rank>div').count()===0);
+  check(await guest.locator('#room-probe').isDisabled());
+  check(await host.locator('#room-retry').isHidden());
+  await capture(host,'compare-hosts');
+  await host.click('#room-compare');
+  await guest.waitForFunction(()=>{
+    const b=document.querySelector('#room-ready'),box=b.closest('.local-notice').getBoundingClientRect();
+    return b.getBoundingClientRect().bottom<=box.bottom+1;
+  });
+  await capture(guest,'compare-narrow');
+  await guest.click('#room-compare');
   await capture(guest,'guest-narrow');
   await guest.setViewportSize({width:1200,height:780});
   stage='guest chooses an open seat';
@@ -84,6 +104,7 @@ try{
   await host.locator('#room-ready[aria-pressed=true]').waitFor();
   await guest.selectOption('#room-seat','2');
   await seat(guest,'OPS-1');
+  await host.waitForFunction(()=>document.querySelector('#room-rank').textContent.includes('Flocon · OPS 2'));
   await host.locator('#room-ready[aria-pressed=false]').waitFor();
   check(await invitation(2)!==unused);
   stage='host swaps across teams';

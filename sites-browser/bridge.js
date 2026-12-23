@@ -1,8 +1,9 @@
 // One match per host tab. Only this adapter knows how the private Sites
 // mailbox works. The game and renderer continue to speak the Phase 7 protocol.
-import {ExchangeWindow, InputClock, UploadWindow, linkHealth} from './quality.js';
+import {ExchangeWindow, InputClock, RelayTiming, UploadWindow, linkHealth} from './quality.js';
 import {openDirect,serveDirect,retainCandidate} from './direct.js';
 import {HostRelay} from './relay-batch.js';
+import {packStates,unpackStates} from './codec.js';
 
 const encode=new TextEncoder(),decode=new TextDecoder();
 function b64(bytes) {
@@ -21,11 +22,17 @@ export async function api(body,keepalive=false,meter,upload){
     meter.relayUploaded=(meter.relayUploaded??0)+payload.length;
     upload?.record(performance.now(),payload.length);
   }
+  const start=performance.now();
   const response=await fetch('/wire',{method:'POST',headers:{'Content-Type':'application/json'},
     body:payload,cache:'no-store',priority:'high',credentials:'same-origin',redirect:'error',
     signal:AbortSignal.timeout(6000),keepalive});
   const raw=await response.text();
-  if(meter)meter.relayBytes+=raw.length;
+  if(meter){
+    meter.relayBytes+=raw.length;
+    meter.httpMs=performance.now()-start;
+    const duration=response.headers?.get?.('server-timing')?.match(/(?:^|,\s*)relay;dur=(\d{1,5})(?:,|$)/);
+    meter.serviceMs=duration?Number(duration[1]):undefined;
+  }
   if(!response.ok)throw Object.assign(Error('Room transport'),{status:response.status});
   return JSON.parse(raw);
 }
@@ -41,8 +48,8 @@ async function register(info){
 // A fourth field on admission tuples lets older clients retain the original
 // JSON format. Only gameplay batches can be compressed, never credentials,
 // SDP, lobby or other control packets. Bound expansion even after decryption.
-const COMPACT=1, DEFLATE=2, RTC=4, PULSE=8, BINARY=16, TRICKLE=32;
-const capabilities=allowDirect=>COMPACT |
+const COMPACT=1, DEFLATE=2, RTC=4, PULSE=8, BINARY=16, TRICKLE=32, ROWS=64;
+const capabilities=allowDirect=>COMPACT | ROWS |
   (globalThis.CompressionStream && globalThis.DecompressionStream ? DEFLATE : 0) |
   (allowDirect ? RTC|PULSE|BINARY|TRICKLE : 0);
 
@@ -187,9 +194,11 @@ export class Channel {
     this.lastSeen=this.lastSuccess=this.lastLease=performance.now();
     this.seq=Date.now()*1000;this.read=0;this.pending=[];this.count=0;this.next=0;
     this.rtc=allowDirect && (rtc ?? (globalThis.RTCPeerConnection && openDirect));
-    this.features=0;this.generation=0;this.attempts=0;
+    this.features=0;this.generation=0;this.attempts=0;this.directAttempts=0;
+    this.nextRefresh=this.nextFastRefresh=0;
     this.leaseRetryAt=0;
     this.exchanges=new ExchangeWindow();
+    this.timing=new RelayTiming();
     this.upload=new UploadWindow();
     this.lastDispatch=-Infinity;
     this.failures=0;this.retryRelayAt=0;
@@ -210,6 +219,10 @@ export class Channel {
     const recent=this.peerId && now-this.measuredAt<3000;
     const link={...this.stats,...this.exchanges.read(now),...this.probes,
       peerRoute:this.peerId?(this.direct?'Direct':'Sites'):undefined,
+      directStatus:this.direct?'connected':this.pc?'checking':this.rtc && (this.features & RTC)?'waiting':'off',
+      directAttempts:this.directAttempts,directSetupMs:this.directSetupMs,directPath:this.directPath,
+      directRetryable:this.canRetryDirect(now),
+      relayTiming:this.host?undefined:this.timing.read(now),
       uploadBps:this.upload.read(now),lastSeenMs:this.peerId?Math.max(0,Math.round(now-this.lastSeen)):undefined,
       rttMs:recent?Math.round(this.rtt):undefined,
       jitterMs:recent && this.jitter!==undefined?Math.round(this.jitter):undefined};
@@ -239,9 +252,11 @@ export class Channel {
   }
   async seal(seq,packets,compress=false,binary=false) {
     const iv=crypto.getRandomValues(new Uint8Array(12));
-    let data=encode.encode(JSON.stringify(packets));
-    if(compress && data.length>=1024 && (this.features & DEFLATE) &&
-       packets.every(([, ,p])=>compressible.has(p?.type))){
+    const gameplay=compress && packets.every(([, ,p])=>compressible.has(p?.type));
+    const rows=gameplay && this.host && (this.features & ROWS) && packets.some(([, ,p])=>p.type==='state');
+    let data=encode.encode(JSON.stringify(rows?packStates(packets):packets));
+    if(rows && data.length>batchLimit)data=encode.encode(JSON.stringify(packets));
+    if(gameplay && data.length>=(rows || (!this.host && !binary && this.numbered)?384:1024) && (this.features & DEFLATE)){
       try {
         const compressed=await transform(data,new CompressionStream('deflate'));
         if(compressed.length<data.length)data=compressed;
@@ -259,7 +274,12 @@ export class Channel {
     let bytes=new Uint8Array(plain);
     // Ordinary batches always begin with '['. Deflate has a zlib header.
     if(bytes[0]!==91)bytes=await transform(bytes,new DecompressionStream('deflate'));
-    return JSON.parse(decode.decode(bytes));
+    const packets=JSON.parse(decode.decode(bytes));
+    if(!packets.some(tuple=>Array.isArray(tuple[2])))return packets;
+    if(this.host || !(this.features & ROWS) || bytes.length>batchLimit)throw Error('Unexpected snapshot rows');
+    const expanded=unpackStates(packets);
+    if(encode.encode(JSON.stringify(expanded)).length>batchLimit)throw Error('Batch too large');
+    return expanded;
   }
   send(id,packet){
     if(this.dead)return;
@@ -308,7 +328,11 @@ export class Channel {
     const input=packet?.type==='input';
     const edge=input && changed(this.previousInput,packet.input);
     if(input){
+      if(!this.direct && this.playing)this.waitingAt??=performance.now();
       const cmd=packet.input;
+      if(edge || cmd.fire || cmd.interact || cmd.grenade ||
+         cmd.yaw!==this.previousInput?.yaw || cmd.pitch!==this.previousInput?.pitch)
+        this.preciseUntil=performance.now()+120;
       if(cmd.fire || cmd.ads || cmd.interact || cmd.grenade ||
          (this.numbered && (cmd.forward || cmd.right || cmd.jump || cmd.crouch)) ||
          cmd.yaw!==this.previousInput?.yaw || cmd.pitch!==this.previousInput?.pitch){
@@ -323,10 +347,14 @@ export class Channel {
     // congested guest must not reduce the simulation or other guests'
     // cadence. Never hold a phase change, objective cue or input edge.
     const now=performance.now();
+    // RTT includes waiting for both ends to poll. A slow ACK alone is
+    // not proof the request pipeline is full. With four requests and 50 ms
+    // snapshots leave 25 ms of headroom for jitter on measured paths.
+    const busy=this.httpAverage===undefined || this.httpAverage>=175 || this.count>=4;
     const pace=snapshot && (this.features & COMPACT) && packet.status==='playing' &&
       packet.phase===this.lastPhase && packet.round===this.lastRound &&
       !packet.events?.length && !packet.equipment?.length && !packet.probe &&
-      (now<this.pressuredUntil || (!this.direct && this.count>=3 && this.rtt>450) ||
+      (now<this.pressuredUntil || (!this.direct && busy && this.count>=3 && this.rtt>450 && !this.hostRelay?.enabled()) ||
        (this.direct && now-this.measuredAt<3000 && this.rtt>200 && this.jitter>40)) &&
       this.pending.every(item=>item.seq!==undefined || item.packet?.type==='state');
     if(snapshot){this.lastPhase=packet.phase;this.lastRound=packet.round}
@@ -356,7 +384,7 @@ export class Channel {
   admit(id){
     if(this.peerId===id)return;
     this.peerId=id;
-    this.attempts=0;
+    this.attempts=this.directAttempts=0;
     this.hadDirect=false;
     this.nextRefresh=this.nextFastRefresh=0;
     void this.negotiate(id);
@@ -364,17 +392,24 @@ export class Channel {
   leave(){
     this.disconnectRTC();
     this.features=0;
-    this.previousInput=undefined;
+    this.previousInput=this.httpAverage=undefined;
     this.lastPhase=this.lastRound=undefined;
     this.playing=false;
     this.peerId=null;
   }
   disconnectRTC(retry=false){
-    const old=this.pc;
-    if(this.direct && retry)this.stats.directDrops++;
+    const old=this.pc,proven=this.directProven;
+    this.directProven=false;
+    this.directSetupMs=this.directPath=undefined;
+    if(this.direct && retry){
+      this.stats.directDrops++;
+      // A recent Direct frame cannot substitute for the first relay poll.
+      this.lastDispatch=-Infinity;
+    }
     this.probes=undefined;
     this.pc=null;this.direct=null;this.retryAt=0;this.next=0;
     this.pressuredUntil=0;
+    this.httpAverage=undefined;
     this.lastDirectAck=undefined;
     if(retry)this.retryRelayAt=0;
     this.clearSamples();
@@ -388,7 +423,9 @@ export class Channel {
       const attempt=this.attempts++;
       // A previously working path deserves one early retry. Keep slow
       // discovery for network pairs that have never connected directly.
-      const wait=this.slot && this.hadDirect && !attempt ? 900+this.slot*35 :
+      // Expedite recovery only after a bidirectional gameplay ACK.
+      // A data channel that merely opened can still be blackholed.
+      const wait=this.slot && this.hadDirect && !attempt ? (proven?375:900)+this.slot*35 :
         Math.min(30_000-stagger,2500*2**Math.min(4,attempt)+stagger);
       this.retryAt=performance.now()+wait;
     }
@@ -403,13 +440,24 @@ export class Channel {
     if(!next && this.pc && this.attemptDiscovery)this.disconnectRTC(this.host);
     this.refreshDirect(true);
   }
+  refreshable(){
+    return !!(!this.dead && this.rtc && this.peerId && this.generation && !this.direct &&
+      (this.features & RTC) && (this.host || (this.features & TRICKLE)));
+  }
+  canRetryDirect(now){
+    return this.refreshable() && now>=this.nextFastRefresh && (!this.pc || now-this.negotiatingSince>=2500);
+  }
+  retryDirect(){
+    if(!this.canRetryDirect(performance.now()))return false;
+    this.refreshDirect(true);
+    return true;
+  }
   refreshDirect(fast=false){
     // A changed network may be reachable while a previous route is in
     // backoff. Only the host can start ICE. Never interrupt a healthy path
     // or let repeated wake events churn a new connection attempt.
     const now=performance.now();
-    if(this.dead || !this.rtc || !this.peerId || !this.generation || this.direct ||
-        !(this.features & RTC) || (!this.host && !(this.features & TRICKLE)))return;
+    if(!this.refreshable())return;
     if(fast){
       if(now<this.nextFastRefresh)return;
       this.nextFastRefresh=now+5000;
@@ -430,6 +478,7 @@ export class Channel {
     this.retryAt=0;
     this.generation=this.host?this.generation+1:generation;
     this.negotiatingSince=performance.now();
+    this.directAttempts++;
     this.remoteCandidates=new Set();
     const trickle=!!(this.features & TRICKLE);
     let pc;
@@ -442,14 +491,16 @@ export class Channel {
         if(trickle && !this.direct)this.send(id,{type:'rtc',candidate:value,generation:this.generation});
         return;
       }
+      if(type==='path'){this.directPath=value;return}
       if(type==='probes'){this.probes=value;return}
       if(type==='pressure'){this.pressuredUntil=performance.now()+750;return}
       if(type==='open'){
         clearTimeout(this.rtcTimer);
         this.direct=pc;this.lastDirect=this.lastDirectAck=performance.now();this.next=0;
         this.directAckSeq=this.seq;
+        this.directSetupMs=Math.max(0,Math.round(this.lastDirect-this.negotiatingSince));
         if(this.hadDirect)this.stats.directReconnects++;
-        this.hadDirect=true;this.attempts=0;
+        this.hadDirect=true;
         this.clearSamples();
         void this.poll();
         return;
@@ -464,6 +515,8 @@ export class Channel {
           if(this.direct!==pc || !fresh)return;
           this.lastDirect=performance.now();
           if(msg.ack>this.directAckSeq && msg.ack<=this.seq){
+            this.directProven=true;
+            this.attempts=0;
             this.directAckSeq=msg.ack;
             this.lastDirectAck=this.lastDirect;
           }
@@ -541,9 +594,16 @@ export class Channel {
     if(this.dead)return;
     // A one-way stall can leave incoming data flowing but the remote
     // inputs or snapshots unacknowledged. Fall back before room timeout.
-    const silence=this.numbered && this.playing?1100:1200;
-    if(this.direct && (now-this.lastDirect>silence || now-this.lastDirectAck>1500))
-      this.disconnectRTC(true);
+    if(this.direct){
+      // A proven, low-jitter gameplay path normally carries a frame every
+      // 50 ms, or an idle heartbeat every 200 ms. Allow at least three
+      // missed heartbeats and expand the grace period on slower routes.
+      const live=this.numbered && this.playing;
+      const adaptive=live && this.directProven && now-this.measuredAt<3000;
+      const silence=adaptive ? Math.min(1100,Math.max(625,240+3*this.rtt+4*(this.jitter??0))) : live?1100:1200;
+      const stalledAck=adaptive ? silence+400 : 1500;
+      if(now-this.lastDirect>silence || now-this.lastDirectAck>stalledAck)this.disconnectRTC(true);
+    }
     // A guest returning after sleep may still have a 90-second reservation.
     // Only host exchanges renew the mailbox lease. An offline guest
     // follows normal reconnect logic until Sites actually denies access.
@@ -573,12 +633,16 @@ export class Channel {
     // snapshot normally arrives every 50 ms. Avoid retransmitting the same
     // state immediately before the next one, including under timer jitter.
     if(!fast && !idle && this.host && this.playing && !fresh && now-this.lastDispatch<82)return;
+    if(!fast && !idle && this.playing && !this.io && this.hostRelay?.busy(now) &&
+        this.pending.every(item=>compressible.has(item.packet?.type)))return;
     // With no new aim or action, a guest can skip a redundant poll.
     // Presses and releases still wake the channel in send().
     const active=now<this.trackingUntil;
-    const cadence=this.host ? 50 : !active ? 72 : this.numbered && this.count<3 ? 42 : 48;
+    const cadence=this.host ? 50 : !active ? 72 : this.numbered ? this.timing.cadence(this.count,now<this.preciseUntil) : 48;
     const interval=fast ? 200 : idle ? (this.connected?260:this.slot?1200:480) :
       this.playing ? cadence : fresh ? 110 : 420;
+    const queued=this.waitingAt===undefined?undefined:now-this.waitingAt;
+    this.waitingAt=undefined;
     this.next=now+interval;
     this.lastDispatch=now;
     this.count++;
@@ -627,10 +691,19 @@ export class Channel {
       }
       let result,decoded;
       try{
-        if(io)({result,decoded}=await io.run(body,batch,this.features,this.stats,this.upload));
+        let timing=this.stats;
+        if(io){
+          timing=await io.run(body,batch,this.features,this.stats,this.upload);
+          ({result,decoded}=timing);
+        }
         else if(this.hostRelay && !fast && !idle && this.playing)
           result=await this.hostRelay.exchange(body,this.stats,this.upload);
         else result=await api(body,false,this.stats,this.upload);
+        if(!fast && this.playing && !this.direct){
+          if(!this.host)this.timing.record(performance.now(),queued,timing);
+          else if(Number.isFinite(timing.httpMs))
+            this.httpAverage=this.httpAverage===undefined?timing.httpMs:this.httpAverage+(timing.httpMs-this.httpAverage)/5;
+        }
         this.exchanges.record(performance.now(),false);
       }catch(error){
         this.exchanges.record(performance.now(),true);
@@ -872,7 +945,10 @@ export class BrowserRoom {
     this.discovery=this.allowDirect && enabled===true;
     for(const ch of this.channels.values())ch.setDiscovery(this.discovery);
   }
-  wake(){for(const ch of this.channels.values())wakeLink(ch)}
+  retryDirect(){
+    for(const ch of this.channels.values())ch.retryDirect();
+  }
+  wake(changed){for(const ch of this.channels.values())wakeLink(ch,changed)}
   shutdown(reason='cancelled'){
     if(this.ended)return;
     this.ended=true;
@@ -925,7 +1001,8 @@ class HostProxy {
   send(packet){this.worker.postMessage({type:'packet',packet})}
   diagnostics(){return this.stats}
   setDiscovery(enabled){this.worker.postMessage({type:'discovery',enabled})}
-  wake(){this.worker.postMessage({type:'wake'})}
+  retryDirect(){this.worker.postMessage({type:'retryDirect'})}
+  wake(changed){this.worker.postMessage({type:'wake',changed})}
   shutdown(){
     if(this.stopping)return;
     this.stopping=true;
@@ -938,10 +1015,11 @@ class HostProxy {
   }
 }
 
-function wakeLink(ch) {
+function wakeLink(ch,changed) {
   if(ch && !ch.dead){
     ch.next=ch.retryRelayAt=0;
-    ch.refreshDirect();
+    if(changed)ch.retryDirect();
+    else ch.refreshDirect();
     ch.flush();
   }
 }
@@ -963,7 +1041,7 @@ export class MatchTransport {
     // Browsers can switch interfaces without going offline. Leave the
     // existing online and visibility handlers as the portable fallback.
     this.network=globalThis.navigator?.connection;
-    this.changedNetwork=()=>this.wake();
+    this.changedNetwork=()=>this.wake(true);
     this.network?.addEventListener?.('change',this.changedNetwork);
   }
   get discoveryAvailable(){
@@ -976,7 +1054,12 @@ export class MatchTransport {
     if(this.readyState!==3)(this.owner??this.channel)?.setDiscovery(this.discovery);
     return this.discovery;
   }
-  inputReport(){return this.inputs.report(performance.now())}
+  inputReport(){
+    const now=performance.now(),report=this.inputs.report(now);
+    const timing=this.channel?.timing?.read(now);
+    if(timing && report.routes.some(r=>r.route==='Sites'))report.relayLast10s=timing;
+    return report;
+  }
   get route(){return this.owner?'Host':this.channel?.direct?'Direct':'Sites'}
   diagnostics(){
     const ch=this.owner ?? this.channel;
@@ -985,13 +1068,24 @@ export class MatchTransport {
   opened(){if(!this.readyState){this.readyState=1;this.onopen?.()}}
   deliver(packet){
     if(this.readyState!==1)return;
-    if(packet.type==='welcome'||packet.type==='restart')this.inputs.reset();
+    if(packet.type==='welcome'||packet.type==='restart'){
+      this.inputs.reset();
+      this.channel?.timing?.reset();
+    }
     if(packet.type==='state')this.inputs.acknowledge(packet.ack,performance.now());
     this.onmessage?.({data:JSON.stringify(packet)});
   }
-  wake(){
-    if(this.owner)this.owner.wake();
-    else wakeLink(this.channel);
+  retryDirect(){
+    if(this.readyState!==1 || !this.discoveryAvailable)return false;
+    if(!this.owner)return this.channel.retryDirect();
+    const info=this.owner.diagnostics();
+    if(!(info?.peers??[info]).some(link=>link?.directRetryable))return false;
+    this.owner.retryDirect();
+    return true;
+  }
+  wake(changed=false){
+    if(this.owner)this.owner.wake(changed);
+    else wakeLink(this.channel,changed);
   }
   reject(code){this.deliver({type:'error',code});this.closed()}
   closed(){
@@ -1027,7 +1121,7 @@ export class MatchTransport {
       if(!saved)await register({...info,op:'claim'});
       if(this.readyState!==1)return;
       sessionStorage.setItem(name,JSON.stringify(info));
-      this.channel=new Channel(info,'peer',(id,p)=>{
+      this.channel=new Channel({...info,allowDirect:params.get('relay')!=='1'},'peer',(id,p)=>{
         if(id!==this.id || this.readyState!==1)return;
         if(p?.type==='welcome')clearTimeout(this.handshake);
         if(p)this.deliver(p);

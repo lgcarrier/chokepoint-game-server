@@ -647,6 +647,8 @@ function connect() {
         else token = packet.token;
         roomUI?.welcome(packet);
         seq = retryAt = 0;
+      } else if (roomUI && packet.type==='hostChecks') {
+        roomUI.hostChecks(packet);
       } else if (roomUI && packet.type==='links') {
         roomUI.links(packet);
       } else if (roomUI && packet.type==='lobbyError') {

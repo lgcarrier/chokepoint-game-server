@@ -1,6 +1,7 @@
 import {createPrivateRooms} from '../src/private.mjs';
 
 import {lobbyLinks} from './match-health.js';
+import {hostChecks} from './host-check.js';
 
 // One Worker per match. Channel IDs and roles belong to the trusted bridge.
 // Only the packet field of a message may originate from a remote peer.
@@ -14,6 +15,10 @@ const encoder=new TextEncoder();
 const emit=(id,packet)=>postMessage({type:'message',id,packet});
 const notifyClosed=id=>postMessage({type:'close',id});
 const now=()=>performance.now();
+let checkHost,checking=false;
+const checks=hostChecks(rows=>{
+  if(checkHost)emit(checkHost,{type:'hostChecks',rows});
+});
 
 function open(id,role,slot) {
   if (peers.has(id)) return; // A duplicate must not replace a live channel.
@@ -23,12 +28,17 @@ function open(id,role,slot) {
     return notifyClosed(id);
   }
   const binding=slot===undefined ? role : role+slot;
-  let session,started=now(),count=0,errors=0;
+  let session,checkSlot,started=now(),count=0,errors=0;
   const timeout=setTimeout(()=>close(),5000);
   function close(notify=true) {
     if (!peers.delete(id)) return;
     clearTimeout(timeout);
     lobbyPeers.delete(id);
+    if(id===checkHost){
+      checkHost=undefined;
+      checking=false;
+      checks.clear();
+    } else if(checkSlot!==undefined)checks.forget(checkSlot);
     session?.leave();
     if (notify) notifyClosed(id);
   }
@@ -42,10 +52,19 @@ function open(id,role,slot) {
       if (packet.type==='welcome') {
         if (packet.role!==role) throw Error('Unexpected admission role');
         reservations.set(binding,{room:packet.room,token:packet.token});
+        // Only a successful custom player admission can post a check.
+        // Actor swaps change the team assignment, never the channel slot.
+        if(packet.format && role!=='spectator'){
+          checkSlot=role==='host'?0:slot;
+          if(role==='host')checkHost=id;
+        }
       }
       if(packet.type==='lobby' && packet.format){
-        if(role==='host')setup=packet.stage==='setup' || packet.stage==='countdown';
-        else lobbyPeers.add(id);
+        if(role==='host'){
+          checking=packet.stage==='setup';
+          setup=checking || packet.stage==='countdown';
+          if(!setup)checks.clear();
+        } else lobbyPeers.add(id);
       }
       // postMessage synchronously clones the entire presentation snapshot.
       // Leave wire normalization to the transport, avoiding a second JSON
@@ -68,6 +87,10 @@ function open(id,role,slot) {
       packet=JSON.parse(wire);
     } catch { return reject('invalidInput'); }
     if (session) {
+      if(packet.type==='hostCheck'){
+        if(checking && checkSlot!==undefined)checks.submit(checkSlot,packet,now());
+        return;
+      }
       // A custom host can advertise anonymous pre-match link measurements.
       // Never accept guest measurements for other players or relay raw data.
       if(role==='host' && packet.type==='links'){
@@ -114,4 +137,5 @@ setInterval(()=>{
   if (rooms.size) rooms.advance(now());
   if (!rooms.size) reservations.clear();
 },4);
+setInterval(()=>{if(setup)checks.expire(now())},1000);
 postMessage({type:'ready'});

@@ -35,6 +35,48 @@ For HTTP/1 or a measured browser queue delay above 45 ms, the host limits simult
 
 **F2** shows recent application upload in Mbit/s on the host. This counts Direct payloads and Sites request bodies, including spectator traffic, over a two-second window. It excludes transport headers and retransmissions. Three consecutive samples below 55 Hz, over the 16.7 ms tick budget or over 400 ms behind can trigger a host warning. Use **I → Match health** to inspect guest connections and **Save report** before a rematch. The local JSON includes sampled route counts, returns, upload and 95th-percentile guest round trips capped at 1,000 ms. The slot histories can span replacement players. No names, addresses, keys, invitations or room IDs are included. Guest F2 input acknowledgements are a separate end-to-end measurement.
 
+## Phase 14 host comparison and relay pacing
+
+**Custom teams → Compare hosts** is optional. Before pressing Ready, two or more players can run **Test my connection**. Each device makes one warmup, three timed empty requests and a 128 KiB random upload to the same private origin. The host sees the median round trip to Sites, its range and an upload estimate that includes the round trip. The game Worker uses the admitted channel slot, keeps only three bounded numbers and removes them on departure, countdown or expiry after two minutes. Guests never receive the other results. These self-reported measurements affect neither admission nor gameplay.
+
+Allow 400 kbit/s per configured seat, counting the host seat as headroom for bursts or a viewer. At 5v5 this is 4 Mbit/s. Among volunteers who clear that threshold, prefer a low median plus twice the variation plus the estimated transmission time for a 50 ms update at the target rate. Keep the current host if within 15 ms. The comparison cannot test guest-to-guest Direct paths, browser throttling or the CPU under load. Changing hosts requires a new room and links. Nothing migrates when the host closes the tab.
+
+**Internet Direct → Retry Direct** works on eligible relayed links without changing the local STUN choice. Failed attempts are rate limited. The host staggers retries. Healthy connections stay open. For a proven numbered gameplay channel, sustained receive silence triggers fallback in 625–1,100 ms according to recent RTT and jitter. A separate acknowledgement watchdog covers a one-way stall. The selected ICE pair, when available, contributes only a local category (host or mapped). This does not establish whether two devices are on the same LAN.
+
+Negotiated capability 64 packs each gameplay snapshot into self-contained rows with presence masks and extension fields. This preserves omitted values, redaction, precision, animation data, cues and existing packet sequence handling across route changes. The guest bounds expansion before accepting the result. Legacy peers keep object snapshots. Controls and credentials stay out of the gameplay compressor. No simulator tick, render settings, assets, seat format or database schema changed.
+
+Numbered relay guests prioritize input transitions. During active play the normal interval is 28–48 ms for fine aim and actions and 35–48 ms for sustained movement, adjusted by HTTP duration and pipeline occupancy. Idle polling stays at 72 ms. Grouped hosts budget requests across seats before sealing poses. The host limits concurrent grouped gameplay requests to avoid creating one HTTP queue per guest under load. Controls bypass this shared budget. Guest **F2** and **Shift + F2** show a rolling ten-second relay breakdown. Queue time starts with the first waiting input per dispatch. HTTP includes the response body and any Sites exchange time reported by the Worker. The three p95s are separate distributions and should not be added together. The route input p95 and stall counts remain the end-to-end measures.
+
+### Phase 14 measurements
+
+Local Chrome on the same Mac, ten automated players and a read-only viewer, private Site preview with in-memory SQLite and seeded ±10 ms per-leg jitter. These are short samples from individual runs. For each relay profile the value below is the highest sampled 10-second input ACK p95 across guests after the intentional disconnect and return. Direct bytes cover the nine player links only. The relay upload reading includes the spectator. All bandwidth is application traffic, excluding HTTP and underlying network headers.
+
+| Scenario | Phase 13 | Phase 14 |
+| --- | ---: | ---: |
+| Direct nine-guest host payload, 40 ms per leg | 250,429 B/s | 155,388 B/s |
+| Direct recovery after close, including fallback | 1,499 ms | 1,012 ms |
+| Direct recovery after one-way stall | 2,782 ms | 1,764 ms |
+| All relay, 40 ms per leg, 50.5 s sample | 317 ms | 303 ms |
+| Peak sampled host upload in that relay run | 386,001 B/s | 244,961 B/s |
+| HTTP requests in that relay run | 11,968 | 14,718 |
+| All relay, 75 ms per leg, 26.5 s sample | 910 ms | 474 ms |
+| HTTP requests in the slower run | 6,442 | 5,947 |
+
+The faster case used about 23% more HTTP requests. The slower run kept all 5,310 host exchanges in 531 groups, with no single exchanges. Both averaged 60 Hz. In a separate 40 ms hybrid run with 3% injected HTTP failures, 151 requests failed as intended. Four Direct and five relay guests plus a spectator continued advancing. Peak sampled input p95 was 144 ms on Direct and 381 ms on Sites during the settled period. The rolling measurements rise during a forced interruption. A relay-only connection can still feel slow, even at 60 Hz.
+
+Reproduce from the server checkout on an isolated local preview. Set `CHOKEPOINT_PREVIEW_PORT` for the listener. Use `CHOKEPOINT_BASELINE=1` with the old Site to skip checks for new timing fields.
+
+```sh
+node sites-browser/phase12.mjs
+CHOKEPOINT_RELAY_ONLY=1 CHOKEPOINT_SOAK_SECONDS=40 node sites-browser/phase12.mjs
+CHOKEPOINT_RELAY_ONLY=1 CHOKEPOINT_ONE_WAY_MS=75 CHOKEPOINT_SOAK_SECONDS=16 node sites-browser/phase12.mjs
+CHOKEPOINT_HYBRID=1 CHOKEPOINT_FAILURE_PERCENT=3 CHOKEPOINT_SOAK_SECONDS=20 node sites-browser/phase12.mjs
+```
+
+On the private multiplayer Site, version 13, three tabs on the same Mac completed the comparison and started a 5v5 room with seven bots and Sites relay only. The measured host ran at 60 Hz. Guest input acknowledgement p95 since joining was 469 ms and 483 ms with zero stalls or late inputs at the end of the short check. In one ten-second window of sustained input the moving guest reported 405 ms p95, including a 49 ms queue p95 and 144 ms HTTP p95. Sites processing accounted for 65 ms p95 within HTTP. These figures are a snapshot of the live service and do not establish a repeatable internet improvement.
+
+A field trial with ten people on several independent home networks is still needed. Compare end-to-end guest ACKs, stalls, late inputs and host frame times through a complete match and rematch. Keep the browser hosting the simulation visible.
+
 ## Phase 13 internet connections
 
 Start with **Connection options → Internet Direct** when hosting on different home networks. Each player also has an **Internet Direct** control in the lobby. A player who opts in lets [Cloudflare STUN](https://developers.cloudflare.com/realtime/turn/) see this device's public IP and port during discovery. Only that device uses the fixed discovery endpoint. A guest cannot enable it for the host or another player. A new page defaults to off, apart from the host's own one-launch selection. Disabling it affects future attempts. A healthy Direct session stays connected. **Sites relay only** overrides discovery for the whole room.

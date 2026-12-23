@@ -1,3 +1,4 @@
+import {measureHost,recommendHost} from './host-check.js';
 import {connectionCheck,hostMonitor,lobbyLinks} from './match-health.js';
 
 // Private Sites room. The Worker owns seats, ready votes, countdown and score.
@@ -69,13 +70,26 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     <div id="room-roster" aria-live="off"></div>
     <div class="room-connection">
       <div id="room-check" hidden></div>
+      <button type="button" id="room-compare" hidden aria-controls="room-candidates" aria-expanded="false">${t('Compare hosts','Comparer les hôtes')}</button>
       <button type="button" id="room-internet" hidden aria-controls="room-discovery" aria-expanded="false"></button>
+    </div>
+    <div id="room-candidates" hidden>
+      <div class="compare-heading"><strong>${t('Compare hosts','Comparer les hôtes')}</strong>
+        <button type="button" id="room-finish">${t('Done','Fermer')}</button></div>
+      <p>${t('Send 128 KiB of test data to Sites. Only the host gets your delay, variation and estimated upload. Results expire in two minutes.',
+        'Envoyez 128 Kio de données de test à Sites. Seul l’hôte reçoit le délai, sa variation et le débit estimé. Les résultats expirent après deux minutes.')}</p>
+      <button type="button" id="room-probe"></button>
+      <div id="room-progress" role="status"></div>
+      <div id="room-advice" role="status"></div>
+      <div id="room-rank"></div>
     </div>
     <div id="room-discovery" hidden>
       <label><input type="checkbox" id="room-stun" autocomplete="off">
         ${t('Allow Cloudflare STUN on this device','Autoriser le service STUN de Cloudflare sur cet appareil')}</label>
       <p>${t('This can help connect different networks. Cloudflare sees your public IP and port. Other players choose separately. Sites handles all relay traffic.',
         'Cette option peut relier des réseaux différents. Cloudflare voit votre adresse IP publique et votre port. Chaque joueur choisit pour son appareil. Sites assure tout le relais.')}</p>
+      <button type="button" id="room-retry" hidden>${t('Retry Direct','Réessayer en direct')}</button>
+      <div id="room-retry-status" role="status"></div>
     </div>
     <button type="button" id="room-ready" aria-pressed="false"></button>
     <output id="room-countdown" hidden></output>
@@ -95,6 +109,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     toggle.setAttribute('aria-expanded',String(show));
   }
   toggle.onclick=()=>{
+    showCandidates(false);
     revealDiscovery(discovery.hidden);
     // In a ten-seat lobby keep the disclosure and the Ready button visible.
     if(!discovery.hidden)ready.scrollIntoView({block:'nearest'});
@@ -125,6 +140,114 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
   const local=()=>lobby?.players.find(p=>format ? p.slot===slot : p.role===session.role);
   const title=card.querySelector('h2');
   let lobby,mode,fair=false,slot,format;
+  // Check volunteers before readying up. The lobby has no way to transfer
+  // a running simulation or its invitation keys to a different browser.
+  const compare=find('compare'),candidates=find('candidates'),probe=find('probe');
+  const progress=find('progress'),rank=find('rank'),advice=find('advice');
+  let reports=[],cooldown=0,pendingCheck=false,checkGeneration=0,expires=0,painted;
+  const eligible=()=>format && lobby?.stage==='setup' && session.role!=='spectator' && !!local();
+  const rate=kbps=>(kbps/1000).toFixed(1).replace('.',t('.',','))+' Mbit/s';
+  const stats=row=>row.rtt+' ms · Δ'+row.jitter+' ms · '+rate(row.kbps);
+  function showCandidates(open){
+    candidates.hidden=!open;
+    compare.setAttribute('aria-expanded',String(open));
+    if(open)revealDiscovery(false);
+  }
+  find('finish').onclick=()=>{
+    showCandidates(false);
+    compare.focus({preventScroll:true});
+    ready.scrollIntoView({block:'nearest'});
+  };
+  compare.onclick=()=>{
+    showCandidates(candidates.hidden);
+    if(!candidates.hidden){
+      if(session.role==='host')candidates.scrollIntoView({block:'nearest'});
+      else ready.scrollIntoView({block:'nearest'});
+    }
+  };
+  function renderChecks(){
+    compare.hidden=!eligible();
+    if(compare.hidden){showCandidates(false);return}
+    const now=performance.now();
+    if(expires && expires<=now){expires=0;progress.textContent=''}
+    probe.disabled=pendingCheck || cooldown>now;
+    probe.textContent=pendingCheck?t('Testing…','Test en cours…'):cooldown>now?
+      t('Retest in ','Réessayer dans ')+Math.ceil((cooldown-now)/1000)+' s':
+      t('Test my connection','Tester ma connexion');
+    if(session.role!=='host')return;
+    const players=lobby.players;
+    const player=n=>players.find(p=>p.slot===n && p.connected);
+    const label=n=>{
+      const p=player(n);
+      return (p.name || roleName(p.role))+' · '+seatName(p);
+    };
+    const rows=reports.filter(p=>player(p.slot));
+    const key=JSON.stringify(rows.map(p=>[p,label(p.slot)]));
+    if(key===painted)return;
+    painted=key;
+    compare.textContent=t('Compare hosts','Comparer les hôtes')+(rows.length?' ('+rows.length+')':'');
+    // Allow 400 kbit/s per remote seat plus a spectator and burst margin.
+    const required=400*players.length;
+    const best=recommendHost(rows,required);
+    rank.replaceChildren();
+    for(const row of rows){
+      const line=document.createElement('div'),person=document.createElement('b'),value=document.createElement('span');
+      if(row.slot===best)line.className='preferred';
+      person.textContent=label(row.slot);
+      value.textContent=stats(row);
+      line.append(person,value);rank.append(line);
+    }
+    advice.textContent=rows.length<2?
+      t('Ask at least two players to test. Target upload for this room is ',
+        'Invitez au moins deux joueurs à faire le test. La partie demande environ ')+rate(required)+'.':
+      best===null?t('No volunteer reached the upload target of ','Aucun volontaire n’a atteint le débit visé de ')+rate(required)+'.':
+      best===0?t('Keep this host.','Gardez cet hôte.'):
+      t('Suggested host → ','Hôte suggéré → ')+label(best)+'. '+
+      t('Ask them to create a new room and share fresh links. This room stays here.',
+        'Demandez à cette personne de créer une autre partie et d’envoyer de nouveaux liens. Cette partie reste ici.');
+  }
+  probe.onclick=async()=>{
+    if(!eligible() || pendingCheck || cooldown>performance.now())return;
+    const generation=++checkGeneration;
+    pendingCheck=true;
+    progress.textContent='';
+    renderChecks();
+    try{
+      const data=await measureHost();
+      if(generation!==checkGeneration || !eligible())return;
+      send({type:'hostCheck',...data});
+      cooldown=performance.now()+11000;
+      expires=performance.now()+120000;
+      if(session.role==='guest'){
+        progress.textContent=t('Sent to host · ','Envoyé à l’hôte · ')+stats(data);
+        if(!candidates.hidden)ready.scrollIntoView({block:'nearest'});
+      }
+    }catch{
+      if(generation===checkGeneration)progress.textContent=t('Test unavailable. You can still play.',
+        'Test indisponible. Vous pouvez quand même jouer.');
+    }finally{
+      if(generation===checkGeneration){pendingCheck=false;renderChecks()}
+    }
+  };
+  function clearChecks(){
+    checkGeneration++;
+    pendingCheck=false;progress.textContent='';reports=[];painted=undefined;
+    cooldown=expires=0;
+    showCandidates(false);
+  }
+  const retry=find('retry'),retryStatus=find('retry-status');
+  retry.onclick=()=>{
+    if(transport()?.retryDirect()){
+      retry.disabled=true;
+      retryStatus.textContent=t('Checking Direct. Sites stays connected.','Vérification en cours. Le relais reste actif.');
+    }
+  };
+  function directControls(info){
+    const links=(info?.peers??[info]).filter(p=>p && p.directStatus!=='off' && p.peerRoute==='Sites');
+    retry.hidden=!links.length;
+    retry.disabled=!links.some(p=>p.directRetryable);
+    if(!links.length || !retry.disabled)retryStatus.textContent='';
+  }
   let rows=[];
   function addRow(role){
     const row=document.createElement('div');
@@ -324,8 +447,12 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       late+=link.late;
       return routeName(link.route)+' '+(link.ackP95Ms===null?'–':link.ackP95Ms+' ms');
     });
+    const timing=data.relayLast10s;
+    const ms=v=>Number.isFinite(v)?v+' ms':'–';
+    const costs=timing?'\n'+t('Queue / HTTP / Sites p95','File / HTTP / Sites p95')+' · 10 s'+
+      '\n'+[timing.queueP95Ms,timing.httpP95Ms,timing.serviceP95Ms].map(ms).join(' / '):'';
     return '\n'+t('Input p95 since joining','Délai p95 depuis la connexion')+
-      '\n'+paths.join(' · ')+
+      '\n'+paths.join(' · ')+costs+
       '\n'+t('Stalls ≥1 s','Pauses ≥1 s')+'  '+stalls+' · '+t('Late >3 s','Retards >3 s')+'  '+late+
       '\n'+t('Shift + F2 · Save local report','Maj + F2 · Enregistrer le rapport local');
   }
@@ -381,6 +508,8 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     if (card.hidden) return;
     syncDiscovery();
     const info=network();
+    directControls(info);
+    renderChecks();
     const via=route(info);
     const lag=Number.isFinite(info?.rttMs) && via!=='Host' ? ' · '+Math.round(info.rttMs)+' ms' : '';
     path.textContent=routeSummary(info)+(format && session.role==='host'?'':lag);
@@ -531,6 +660,11 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
   }
   return {
     preferences,display,sample,seatError,inputMeter,saveInputs,hostDiscovery,
+    hostChecks(packet){
+      if(session.role!=='host' || !eligible() || !Array.isArray(packet.rows))return;
+      reports=packet.rows;
+      renderChecks();
+    },
     links(packet){
       if(session.role==='host' || !format || !lobby || lobby.stage==='playing')return;
       remote=lobbyLinks(packet.links);
@@ -538,11 +672,13 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       refreshPath();
     },
     welcome(packet){
+      clearChecks();
       mode=packet.mode;fair=packet.fairPlay===true;lobby=undefined;
       // A transport reconnect in this document keeps the local selection.
       // Opening a new invitation or reloading starts with discovery off.
       if(stun.checked && session.role==='guest')transport()?.setDiscovery(true);
       slot=packet.slot;format=packet.format;
+      if(format && session.role==='host')panel.prepend(candidates);
       pending=false;remote=[];sharedAt=receivedAt=-Infinity;lastShared='';
       error.hidden=true;
       notice.classList.toggle('custom-room',!!format);
@@ -554,6 +690,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
         healthPanel.hidden=true;
       }
       if(lobby?.revision!==packet.revision)resetRelease();
+      if(lobby?.stage==='setup' && packet.stage!=='setup')clearChecks();
       lobby=packet;
       pending=false;
       error.hidden=true;

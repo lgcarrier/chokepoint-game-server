@@ -57,8 +57,8 @@ async function initPage(page,role,slot) {
 async function read(players) {
   return Promise.all(players.map(page=>page.evaluate(()=>{
     const {slot,seat}=qa.welcome;
-    const {route,inputP95Ms,directDrops,directReconnects,uploadBps,rttMs,jitterMs}=qa.network();
-    return {slot,seat,route,inputP95Ms,directDrops,directReconnects,uploadBps,rttMs,jitterMs,
+    const {route,inputP95Ms,directDrops,directReconnects,uploadBps,rttMs,jitterMs,relayTiming}=qa.network();
+    return {slot,seat,route,inputP95Ms,directDrops,directReconnects,uploadBps,rttMs,jitterMs,relayTiming,
       ack:qa.state.ack,tick:qa.state.tick,step:qa.state.stepP99Ms,
       ok:!qa.failed && !qa.closed && qa.state.status==='playing' &&
         qa.lobby.players.every(p=>p.connected) && qa.state.players.filter(p=>p.human).length===10};
@@ -164,7 +164,12 @@ async function onMixed({players,viewer,step,host,proxy}) {
     check(items>singles);
   }
   if(faults)check(wire.injectedFailures>0);
-  const links=last.slice(1).map(({slot,route,rttMs,jitterMs,inputP95Ms})=>({slot,route,rttMs,jitterMs,inputP95Ms}));
+  const links=last.slice(1).map(({slot,route,rttMs,jitterMs,inputP95Ms,relayTiming})=>
+    ({slot,route,rttMs,jitterMs,inputP95Ms,relayTiming}));
+  if(!baseline)for(const p of links.filter(p=>p.route==='Sites')){
+    const t=p.relayTiming;
+    check(t?.samples>0 && t.queueP95Ms>=0 && t.httpP95Ms>0 && t.serviceP95Ms>=0);
+  }
   return {elapsedMs:Math.round(elapsedMs),samples,averageHz,wire,hostRelay,maxStepP99Ms,maxHostUploadBps:maxHostUploadBps||undefined,
     maxSlowestDirectP95Ms:relayOnly?undefined:maxSlowestDirectP95Ms,maxRelayP95Ms,links};
 }

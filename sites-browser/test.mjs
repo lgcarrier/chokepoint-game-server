@@ -54,7 +54,7 @@ try {
     function open(id,role,packet) {
       const record={};
       peers.set(id,record);
-      worker.postMessage({type:'open',id,role});
+      worker.postMessage({type:'open',id,role,slot:packet.slot});
       send(id,{protocol,build,...packet});
       return record;
     }
@@ -137,10 +137,43 @@ try {
       check(home.state.players.find(p=>p.id==='MRC-0').money===800,'human initial loadout');
       send('d',{type:'inviteSpectator'});
       await wait(()=>home.error?.code==='forbidden','filtered spectator block');
+      send('d',{type:'cancel'});
+      await wait(()=>home.transportClosed && opponent.transportClosed,'close filtered room');
+      const captain=open('f','host',{type:'create',mode:'versus',lobby:true,format:{ops:5,mrc:5,bots:true}});
+      await wait(()=>captain.welcome && captain.lobby,'custom setup');
+      const customRoom=captain.welcome.room;
+      const player=open('g','guest',{type:'join',room:customRoom,slot:9,
+        invite:captain.welcome.invites.find(p=>p.slot===9).invite});
+      await wait(()=>player.welcome && captain.lobby.players[9].connected,'last custom slot');
+      send('f',{type:'inviteSpectator'});
+      await wait(()=>captain.spectator?.invite,'custom spectator invitation');
+      const viewer=open('h','spectator',{type:'watch',room:customRoom,invite:captain.spectator.invite});
+      await wait(()=>viewer.welcome,'custom spectator');
+      send('f',{type:'lobby',move:0,to:9});
+      await wait(()=>player.lobby.players[9].seat==='OPS-0','swapped actor');
+      const sample={type:'hostCheck',rtt:22,jitter:3,kbps:4500};
+      send('h',{...sample,slot:3});
+      send('g',{...sample,slot:0,role:'host',name:'spoofed'});
+      send('f',{...sample,slot:9,rtt:44});
+      await wait(()=>captain.hostChecks?.rows.length===2,'setup host check results');
+      check(JSON.stringify(captain.hostChecks.rows)===JSON.stringify([
+        {slot:0,rtt:44,jitter:3,kbps:4500},{slot:9,rtt:22,jitter:3,kbps:4500},
+      ]),'custom readings follow invitation slots after an actor swap');
+      check(!viewer.hostChecks && !player.hostChecks && !captain.lobby.players.some(p=>p.ready),
+        'readings are host-only and independent of readiness');
+      drop('g');
+      await wait(()=>captain.hostChecks.rows.length===1 && !captain.lobby.players[9].connected,'remove departed check');
+      check(captain.hostChecks.rows[0].slot===0,'only the host reading remains');
+      send('f',{type:'lobby',ready:true});
+      await wait(()=>captain.state?.status==='playing' && !captain.hostChecks.rows.length,'clear checks at launch');
+      send('f',sample);
+      send('f',{type:'revokeSpectator'});
+      await wait(()=>viewer.transportClosed,'spectator left custom match');
+      check(!captain.hostChecks.rows.length && !viewer.hostChecks,'checks disabled in play');
       return result;
     } finally { worker.terminate(); }
   },{build:gameBuild,protocol});
-  console.log('Frimas worker passed co-op, reconnect, spectator, lobby countdown and filtered versus',summary);
+  console.log('Frimas worker passed co-op, reconnect, spectator, lobby countdown, filtered versus and private host checks',summary);
 } finally {
   await browser?.close();
   http.close();

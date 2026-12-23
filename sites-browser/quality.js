@@ -18,6 +18,38 @@ export class ExchangeWindow {
   }
 }
 
+// Keep relay cost separate from the end-to-end command ACK. A queued
+// input may be replaced by a newer pose before it leaves the browser.
+// Record the first waiting sample per dispatch, not retransmissions.
+export class RelayTiming {
+  constructor(){this.reset()}
+  reset(){this.values=[];this.http=undefined}
+  record(now,queued,meter){
+    const {httpMs,serviceMs}=meter;
+    if(!Number.isFinite(httpMs) || httpMs<0 || httpMs>10000)return;
+    this.http=this.http===undefined?httpMs:this.http+(httpMs-this.http)/5;
+    const valid=n=>Number.isFinite(n)&&n>=0&&n<=10000?Math.round(n):undefined;
+    this.values.push([now,valid(queued),valid(httpMs),valid(serviceMs)]);
+    if(this.values.length>512)this.values.shift();
+  }
+  read(now){
+    while(this.values.length && this.values[0][0]<=now-10000)this.values.shift();
+    if(!this.values.length)return;
+    const p95=i=>{
+      const a=this.values.map(v=>v[i]).filter(Number.isFinite).sort((a,b)=>a-b);
+      return a[Math.ceil(a.length*.95)-1];
+    };
+    return {samples:this.values.length,queueP95Ms:p95(1),httpP95Ms:p95(2),serviceP95Ms:p95(3)};
+  }
+  // Leave room for a press or release in the four-request window.
+  // During a slowdown, throttle replaceable movement before the browser
+  // builds up a backlog. Unnumbered legacy and idle rates are unchanged.
+  cadence(inFlight,precise){
+    if(inFlight>=3)return 48;
+    return Math.min(48,Math.max(precise?28:35,Math.ceil((this.http??96)/3.25)));
+  }
+}
+
 // A separate unordered, unreliable channel carries only numbered echo
 // challenges. It has no admission, gameplay, or simulation timing authority.
 export class Pulse {
