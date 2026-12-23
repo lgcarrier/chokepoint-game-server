@@ -151,6 +151,10 @@ try {
       await wait(()=>viewer.welcome,'custom spectator');
       send('f',{type:'lobby',move:0,to:9});
       await wait(()=>player.lobby.players[9].seat==='OPS-0','swapped actor');
+      check(player.welcome.inputReports && !viewer.welcome.inputReports && !captain.welcome.inputReports,
+        'only guests are offered input sharing');
+      const report={type:'inputHealth',match:1,p95Ms:89,stalls:1,late:3,overflow:0,routeChanges:2};
+      send('g',report);
       const sample={type:'hostCheck',rtt:22,jitter:3,kbps:4500};
       send('h',{...sample,slot:3});
       send('g',{...sample,slot:0,role:'host',name:'spoofed'});
@@ -166,6 +170,23 @@ try {
       check(captain.hostChecks.rows[0].slot===0,'only the host reading remains');
       send('f',{type:'lobby',ready:true});
       await wait(()=>captain.state?.status==='playing' && !captain.hostChecks.rows.length,'clear checks at launch');
+      check(!captain.inputHealth,'ignore reports before the match');
+      const g2=open('g2','guest',{type:'resume',room:customRoom,slot:9,token:player.welcome.token});
+      await wait(()=>g2.welcome && g2.lobby.stage==='playing','resume after host check');
+      send('f',report);
+      send('h',{...report,slot:3});
+      send('g2',{...report,match:5});
+      send('g2',{type:'input',seq:1,input:{forward:1}});
+      await wait(()=>g2.state?.ack===1,'input after untrusted reports');
+      check(!captain.inputHealth,'reject observer, host and wrong-match reports');
+      send('g2',{...report,slot:1,role:'host',name:'ignored',token:'private'});
+      await wait(()=>captain.inputHealth,'accepted guest timings');
+      const received=captain.inputHealth;
+      check(received.slot===9 && received.p95Ms===89 && !received.name && !received.token && !received.role,
+        'guest cannot select slot or forward raw fields');
+      check(!viewer.inputHealth && !g2.inputHealth,'timings are for the host alone');
+      send('g2',{...report,clear:true});
+      await wait(()=>captain.inputHealth?.clear,'timing revocation bypasses cooldown');
       send('f',sample);
       send('f',{type:'revokeSpectator'});
       await wait(()=>viewer.transportClosed,'spectator left custom match');
@@ -173,7 +194,7 @@ try {
       return result;
     } finally { worker.terminate(); }
   },{build:gameBuild,protocol});
-  console.log('Frimas worker passed co-op, reconnect, spectator, lobby countdown, filtered versus and private host checks',summary);
+  console.log('Frimas worker passed co-op, reconnect, spectator, lobby countdown, filtered versus, private host checks and guest input sharing',summary);
 } finally {
   await browser?.close();
   http.close();

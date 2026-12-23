@@ -174,7 +174,7 @@ test('Failed RTC returns to Sites, retries with bounded delay and ignores stale 
   globalThis.RTCPeerConnection=class {
     constructor(config){this.config=config;peers.push(this)}
     createDataChannel(label){
-      this.dc={label,readyState:'open',bufferedAmount:0,send(){},close(){}};
+      this.dc={label,readyState:'connecting',bufferedAmount:0,send(){},close(){}};
       return this.dc;
     }
     async setLocalDescription(){
@@ -190,7 +190,13 @@ test('Failed RTC returns to Sites, retries with bounded delay and ignores stale 
   t.mock.method(performance,'now',()=>now);
   await host.negotiate(id);
   assert.deepEqual(peers[0].config,{iceServers:[]});
-  peers[0].dc.onopen();
+  function verify({dc}){
+    dc.readyState='open';
+    dc.onopen();
+    assert.equal(host.diagnostics().peerRoute,'Sites');
+    for(const data of ['?cp15','!cp15','+cp15'])dc.onmessage({data});
+  }
+  verify(peers[0]);
   await nextTurn();
   assert.equal(host.diagnostics().peerRoute,'Direct');
   peers[0].dc.onclose();
@@ -210,7 +216,7 @@ test('Failed RTC returns to Sites, retries with bounded delay and ignores stale 
   assert.ok(!peers[1].answer && !peers[1].closed);
   host.signal(id,{generation:2,sdp:'v=0\r\n'});
   assert.ok(peers[1].answer);
-  peers[1].dc.onopen();
+  verify(peers[1]);
   assert.equal(host.diagnostics().directReconnects,1);
   assert.equal(host.diagnostics().directDrops,1);
   host.attempts=20;
@@ -218,6 +224,44 @@ test('Failed RTC returns to Sites, retries with bounded delay and ignores stale 
   assert.equal(host.retryAt-now,30_000);
   host.leave();
   assert.equal(host.retryAt,0);
+});
+
+test('only a live numbered relay player gets an extra dispatch timer, cancelled on shutdown',async t=>{
+  let now=1000,requests=0;
+  t.mock.method(performance,'now',()=>now);
+  t.mock.timers.enable({apis:['setTimeout']});
+  for(const role of ['guest1','spectator','guest']){
+    const ch=new Channel({role,room:randomUUID(),invite:secret()},'peer',()=>{},()=>{});
+    ch.io={run:async()=>{requests++;return {result:{connected:true},httpMs:90}},close(){}};
+    ch.playing=true;
+    ch.timing.record(now,0,{httpMs:90});
+    if(role!=='spectator')ch.send('test',{type:'input',input:{}});
+    ch.timer=setInterval(()=>{},60_000);
+    t.after(()=>ch.stop());
+    await ch.poll();
+    assert.equal(ch.next-now,role==='guest1'?50:72);
+    assert.equal(!!ch.commandTimer,role==='guest1');
+    const before=requests;
+    if(role==='guest1'){
+      now+=50;
+      t.mock.timers.tick(50);
+      await nextTurn();
+      assert.equal(requests,before+1);
+      ch.direct={};
+      now+=50;
+      t.mock.timers.tick(50);
+      await nextTurn();
+      assert.equal(requests,before+1);
+      ch.direct=null;
+      await ch.poll();
+    }
+    ch.stop();
+    const after=requests;
+    now+=100;
+    t.mock.timers.tick(100);
+    await nextTurn();
+    assert.equal(requests,after);
+  }
 });
 
 test('A sleeping guest uses normal reconnect logic inside the longer seat reservation',async t=>{

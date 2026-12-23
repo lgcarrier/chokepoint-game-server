@@ -61,6 +61,7 @@ try {
   await wait(()=>document.querySelectorAll('#room-rank>div').length===10);
   check(await host.locator('#room-rank .preferred').count()===1);
   check(await host.locator('#room-roster .confirmed').count()===9);
+  await host.locator('#room-evidence[data-state=direct]').waitFor({timeout:26000});
   await capture('ten-volunteers');
   check(await host.evaluate(()=>{
     const box=document.querySelector('.local-notice');
@@ -102,7 +103,18 @@ try {
   await host.keyboard.press('i');
   stage='host metrics';
   await wait(()=>document.querySelectorAll('#room-links>div').length===9);
+  check(await host.locator('#room-links .no-inputs').count()===9);
+  await Promise.all(peers.map(page=>page.evaluate(()=>{
+    const r=qa.report();
+    const sum=key=>r.routes.reduce((n,route)=>n+route[key],0);
+    qa.send({type:'inputHealth',match:qa.lobby.match,p95Ms:qa.network().inputP95Ms,
+      stalls:sum('stalls'),late:sum('late'),overflow:sum('overflow'),routeChanges:r.routeChanges});
+  })));
+  await wait(()=>document.querySelectorAll('#room-links .shared-inputs').length===9);
   await capture('full-health');
+  check(await host.evaluate(()=>Array.from(document.querySelectorAll('#room-links .shared-inputs')).every(r=>
+    r.childElementCount===6 && /\d+ ms/.test(r.firstElementChild.textContent))));
+  await wait(()=>document.querySelectorAll('#room-links .no-inputs').length===9);
   check(await host.locator('#cp-local .cp-match-score').isHidden());
   check(await host.locator('#private-menu').isHidden());
   const reading=await host.evaluate(()=>{

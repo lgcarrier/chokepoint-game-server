@@ -48,10 +48,10 @@ async function register(info){
 // A fourth field on admission tuples lets older clients retain the original
 // JSON format. Only gameplay batches can be compressed, never credentials,
 // SDP, lobby or other control packets. Bound expansion even after decryption.
-const COMPACT=1, DEFLATE=2, RTC=4, PULSE=8, BINARY=16, TRICKLE=32, ROWS=64;
+const COMPACT=1, DEFLATE=2, RTC=4, PULSE=8, BINARY=16, TRICKLE=32, ROWS=64, VERIFY=128;
 const capabilities=allowDirect=>COMPACT | ROWS |
   (globalThis.CompressionStream && globalThis.DecompressionStream ? DEFLATE : 0) |
-  (allowDirect ? RTC|PULSE|BINARY|TRICKLE : 0);
+  (allowDirect ? RTC|PULSE|BINARY|TRICKLE|VERIFY : 0);
 
 // A negotiated Direct frame carries precisely the same encrypted payload
 // as the relay, without a base64 conversion at either end. Preserve the
@@ -203,7 +203,7 @@ export class Channel {
     this.lastDispatch=-Infinity;
     this.failures=0;this.retryRelayAt=0;
     this.stats={relayUnavailable:false,relayRequests:0,relayBytes:0,relayUploaded:0,relayFailures:0,relayProbes:0,
-      directBytes:0,directDrops:0,directReconnects:0,pacedStates:0,coalescedStates:0,coalescedInputs:0};
+      directBytes:0,directDrops:0,directReconnects:0,directValidationFailures:0,pacedStates:0,coalescedStates:0,coalescedInputs:0};
     this.crypt=crypto.subtle.importKey('raw',un64(invite),'AES-GCM',false,['encrypt','decrypt']);
   }
   start(){
@@ -221,7 +221,7 @@ export class Channel {
       peerRoute:this.peerId?(this.direct?'Direct':'Sites'):undefined,
       directStatus:this.direct?'connected':this.pc?'checking':this.rtc && (this.features & RTC)?'waiting':'off',
       directAttempts:this.directAttempts,directSetupMs:this.directSetupMs,directPath:this.directPath,
-      directRetryable:this.canRetryDirect(now),
+      directRetryable:this.canRetryDirect(now),directVerifyMs:this.directVerifyMs,
       relayTiming:this.host?undefined:this.timing.read(now),
       uploadBps:this.upload.read(now),lastSeenMs:this.peerId?Math.max(0,Math.round(now-this.lastSeen)):undefined,
       rttMs:recent?Math.round(this.rtt):undefined,
@@ -328,7 +328,10 @@ export class Channel {
     const input=packet?.type==='input';
     const edge=input && changed(this.previousInput,packet.input);
     if(input){
-      if(!this.direct && this.playing)this.waitingAt??=performance.now();
+      if(!this.direct && this.playing){
+        this.waitingAt??=performance.now();
+        this.commandsUntil=performance.now()+180;
+      }
       const cmd=packet.input;
       if(edge || cmd.fire || cmd.interact || cmd.grenade ||
          cmd.yaw!==this.previousInput?.yaw || cmd.pitch!==this.previousInput?.pitch)
@@ -400,7 +403,7 @@ export class Channel {
   disconnectRTC(retry=false){
     const old=this.pc,proven=this.directProven;
     this.directProven=false;
-    this.directSetupMs=this.directPath=undefined;
+    this.directSetupMs=this.directPath=this.directVerifyMs=undefined;
     if(this.direct && retry){
       this.stats.directDrops++;
       // A recent Direct frame cannot substitute for the first relay poll.
@@ -471,6 +474,14 @@ export class Channel {
       this.send(this.peerId,{type:'rtc',retry:true,fast,generation:this.generation});
     }
   }
+  // A relay-only lobby normally rests for 420 ms between reads. Check
+  // for the remote description and trickled candidates sooner for the
+  // first 800 ms of an admitted attempt. Never accelerate an already
+  // outstanding poll, an invitation, or a connection in retry backoff.
+  lobbyInterval(now,fresh){
+    if(this.pc && this.peerId && !this.count && now-this.negotiatingSince<800)return 100;
+    return fresh ? 110 : 420;
+  }
   negotiate(id,offer,generation){
     if(this.dead || !this.rtc || id!==this.peerId || (this.features && !(this.features & RTC)) ||
         !!offer===this.host || (this.host && this.pc))return;
@@ -485,7 +496,10 @@ export class Channel {
     const fail=()=>{if(this.pc===pc)this.disconnectRTC(true)};
     const event=(type,value)=>{
       if(this.dead || this.pc!==pc)return;
-      if(type==='failed')return fail();
+      if(type==='failed'){
+        if(value==='verification')this.stats.directValidationFailures++;
+        return fail();
+      }
       if(type==='signal')return this.send(id,{type:'rtc',sdp:value,generation:this.generation});
       if(type==='candidate'){
         if(trickle && !this.direct)this.send(id,{type:'rtc',candidate:value,generation:this.generation});
@@ -499,6 +513,7 @@ export class Channel {
         this.direct=pc;this.lastDirect=this.lastDirectAck=performance.now();this.next=0;
         this.directAckSeq=this.seq;
         this.directSetupMs=Math.max(0,Math.round(this.lastDirect-this.negotiatingSince));
+        this.directVerifyMs=Number.isFinite(value)?value:undefined;
         if(this.hadDirect)this.stats.directReconnects++;
         this.hadDirect=true;
         this.clearSamples();
@@ -526,7 +541,8 @@ export class Channel {
     };
     try{
       this.attemptDiscovery=this.discovery===true && !!(this.features & RTC);
-      pc=this.pc=this.rtc({offer,pulse:!!(this.features & PULSE),trickle,discovery:this.attemptDiscovery},event);
+      pc=this.pc=this.rtc({offer,pulse:!!(this.features & PULSE),trickle,
+        verify:!!(this.features & VERIFY),discovery:this.attemptDiscovery},event);
       this.rtcTimer=setTimeout(fail,9000);
     }catch{this.disconnectRTC(true)}
   }
@@ -635,16 +651,28 @@ export class Channel {
     if(!fast && !idle && this.host && this.playing && !fresh && now-this.lastDispatch<82)return;
     if(!fast && !idle && this.playing && !this.io && this.hostRelay?.busy(now) &&
         this.pending.every(item=>compressible.has(item.packet?.type)))return;
-    // With no new aim or action, a guest can skip a redundant poll.
-    // Presses and releases still wake the channel in send().
+    // An active player holding position needs fresh positions and ACKs.
+    // Keep absent players and read-only viewers on the quiet cadence.
     const active=now<this.trackingUntil;
-    const cadence=this.host ? 50 : !active ? 72 : this.numbered ? this.timing.cadence(this.count,now<this.preciseUntil) : 48;
+    const playingGuest=!fast && !this.host && this.numbered && this.playing && now<this.commandsUntil;
+    const cadence=this.host?50:playingGuest?
+      this.timing.cadence(now<this.preciseUntil,active,now):active?48:72;
     const interval=fast ? 200 : idle ? (this.connected?260:this.slot?1200:480) :
-      this.playing ? cadence : fresh ? 110 : 420;
+      this.playing ? cadence : this.lobbyInterval(now,fresh);
     const queued=this.waitingAt===undefined?undefined:now-this.waitingAt;
     this.waitingAt=undefined;
     this.next=now+interval;
     this.lastDispatch=now;
+    // The background sweep runs every 12 ms. Schedule one exact deadline
+    // for an active relay guest rather than rounding up to that sweep on
+    // both directions of every exchange. The sweep covers clamped timers.
+    clearTimeout(this.commandTimer);
+    if(playingGuest && this.timer){
+      this.commandTimer=setTimeout(()=>{
+        if(!this.dead && !this.direct && this.playing && this.pending.length)
+          void this.poll();
+      },interval);
+    }
     this.count++;
     try{
       const ack=this.read;
@@ -746,7 +774,7 @@ export class Channel {
   }
   stop(failed=false){
     if(this.dead)return;
-    this.dead=true;clearInterval(this.timer);this.disconnectRTC();this.io?.close();
+    this.dead=true;clearInterval(this.timer);clearTimeout(this.commandTimer);this.disconnectRTC();this.io?.close();
     if(failed) this.onlost(true);
   }
   end(){
@@ -937,7 +965,7 @@ export class BrowserRoom {
     const info={...slow,peers,uploadBps,hostBatches:this.relay?.batches??0,
       batchedExchanges:this.relay?.items??0,singleExchanges:this.relay?.singles??0};
     for(const key of ['relayBytes','relayUploaded','relayRequests','relayFailures','directBytes',
-      'directDrops','directReconnects','pacedStates','coalescedStates'])
+      'directDrops','directReconnects','directValidationFailures','pacedStates','coalescedStates'])
       info[key]=peers.reduce((sum,p)=>sum+p[key],0);
     return info;
   }

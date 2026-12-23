@@ -444,6 +444,13 @@ for (const name of ['keydown','keyup']) {
       if (name==='keydown') event.target.blur();
       return;
     }
+    if (connection==='playing' && !meter.hidden && !session?.managing && !event.metaKey &&
+        !event.altKey && !event.ctrlKey && !event.shiftKey && code==='F8' &&
+        name==='keydown' && !event.repeat && roomUI?.toggleSharing()) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     if (connection==='playing' && !session?.managing && !event.metaKey && !event.altKey &&
         (code==='F2' || (code==='KeyP' && me?.alive))) {
       event.preventDefault();
@@ -647,6 +654,8 @@ function connect() {
         else token = packet.token;
         roomUI?.welcome(packet);
         seq = retryAt = 0;
+      } else if (roomUI && packet.type==='inputHealth') {
+        roomUI.inputHealth(packet);
       } else if (roomUI && packet.type==='hostChecks') {
         roomUI.hostChecks(packet);
       } else if (roomUI && packet.type==='links') {

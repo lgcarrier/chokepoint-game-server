@@ -1,6 +1,6 @@
 import {createPrivateRooms} from '../src/private.mjs';
 
-import {lobbyLinks} from './match-health.js';
+import {inputGate,lobbyLinks} from './match-health.js';
 import {hostChecks} from './host-check.js';
 
 // One Worker per match. Channel IDs and roles belong to the trusted bridge.
@@ -15,6 +15,7 @@ const encoder=new TextEncoder();
 const emit=(id,packet)=>postMessage({type:'message',id,packet});
 const notifyClosed=id=>postMessage({type:'close',id});
 const now=()=>performance.now();
+let healthHost,playingMatch;
 let checkHost,checking=false;
 const checks=hostChecks(rows=>{
   if(checkHost)emit(checkHost,{type:'hostChecks',rows});
@@ -30,10 +31,13 @@ function open(id,role,slot) {
   const binding=slot===undefined ? role : role+slot;
   let session,checkSlot,started=now(),count=0,errors=0;
   const timeout=setTimeout(()=>close(),5000);
+  let health;
   function close(notify=true) {
     if (!peers.delete(id)) return;
     clearTimeout(timeout);
     lobbyPeers.delete(id);
+    health?.withdraw();
+    if(id===healthHost)healthHost=playingMatch=undefined;
     if(id===checkHost){
       checkHost=undefined;
       checking=false;
@@ -52,6 +56,14 @@ function open(id,role,slot) {
       if (packet.type==='welcome') {
         if (packet.role!==role) throw Error('Unexpected admission role');
         reservations.set(binding,{room:packet.room,token:packet.token});
+        if(role==='host')healthHost=id;
+        if(role==='guest'){
+          // Unsupported hosts omit this capability. Legacy guests ignore it.
+          packet={...packet,inputReports:true};
+          health=inputGate(slot??1,report=>{
+            if(healthHost && report.match===playingMatch)emit(healthHost,report);
+          });
+        }
         // Only a successful custom player admission can post a check.
         // Actor swaps change the team assignment, never the channel slot.
         if(packet.format && role!=='spectator'){
@@ -59,6 +71,8 @@ function open(id,role,slot) {
           if(role==='host')checkHost=id;
         }
       }
+      if(packet.type==='lobby' && role==='host')
+        playingMatch=packet.stage==='playing'?packet.match:undefined;
       if(packet.type==='lobby' && packet.format){
         if(role==='host'){
           checking=packet.stage==='setup';
@@ -87,6 +101,10 @@ function open(id,role,slot) {
       packet=JSON.parse(wire);
     } catch { return reject('invalidInput'); }
     if (session) {
+      if(packet.type==='inputHealth'){
+        health?.submit(packet,playingMatch,now());
+        return;
+      }
       if(packet.type==='hostCheck'){
         if(checking && checkSlot!==undefined)checks.submit(checkSlot,packet,now());
         return;

@@ -60,22 +60,83 @@ export function hostChecks(report) {
   };
 }
 
-// Advisory only. Require two different volunteers and enough upload for
-// the requested room. Penalize variation and the estimated time to send
-// one 20 Hz snapshot batch. Keep the current host in a close comparison.
-export function recommendHost(rows,requiredKbps) {
+// Host-local observations only. The current host knows its own paths to
+// guests, never the links between two guests. Count one vote per connected
+// slot, excluding the spectator, stale measurements and forced relay paths.
+export function hostRoutes(){
+  const history=new Map();
+  return {
+    clear(){history.clear()},
+    sample(players,peers,enabled,now){
+      const active=new Set(players.filter(p=>p.connected && p.slot>0 && p.slot<=9).map(p=>p.slot));
+      const total=active.size,direct=[];
+      let relay=0,locked=0,measured=0;
+      for(const slot of history.keys())if(!active.has(slot))history.delete(slot);
+      for(const slot of active){
+        const link=peers?.find(p=>p.slot===slot);
+        if(!enabled || link?.directStatus==='off'){
+          history.delete(slot);
+          locked++;
+          continue;
+        }
+        if(!link || !Number.isFinite(link.rttMs) || link.lastSeenMs>1500 ||
+          !['Direct','Sites'].includes(link.peerRoute)){
+          history.delete(slot);
+          continue;
+        }
+        // Lobby polls over Sites are intentionally slower. Only a healthy
+        // Direct path can earn the stability credit. An initial negotiation
+        // should not immediately count as a relay-dependent guest.
+        const signal=link.peerRoute==='Sites'?'relay':
+          link.health==='good' && link.rttMs<=150 && link.jitterMs<=40?'direct':'weak';
+        let h=history.get(slot);
+        if(!h || now-h.time>2500){
+          h={time:-Infinity,signals:[]};
+          history.set(slot,h);
+        }
+        if(now-h.time>=900){
+          h.time=now;
+          h.signals.push(signal);
+          if(h.signals.length>12)h.signals.shift();
+        }
+        if(h.signals.length<(signal==='relay'?6:4))continue;
+        measured++;
+        const matches=h.signals.filter(value=>value===signal).length;
+        if(matches<h.signals.length*.8)continue;
+        if(signal==='direct')direct.push(slot);
+        if(signal==='relay')relay++;
+      }
+      const state=!enabled || (total && locked===total)?'sites-only':
+        !measured?'checking':direct.length>total/2?'direct':relay>total/2?'relay':'mixed';
+      return {state,direct,relay,total};
+    },
+  };
+}
+
+// All recommendations require sufficient tested upload. Delay, variation
+// and the estimated cost of one 20 Hz upload determine the baseline.
+export function recommendHost(rows,requiredKbps,routes) {
   if(!Array.isArray(rows) || !Number.isFinite(requiredKbps) || requiredKbps<=0)return null;
-  const slots=new Set();
-  let best,host;
+  const slots=new Set(),qualified=[];
   for(const row of rows) {
     const p=reading(row?.slot,row);
     if(!p || slots.has(p.slot))continue;
     slots.add(p.slot);
     if(p.kbps<requiredKbps)continue;
-    const score=p.rtt+2*p.jitter+50*requiredKbps/p.kbps;
-    if(p.slot===0)host=score;
-    if(!best || score<best.score || score===best.score && p.slot<best.slot)best={slot:p.slot,score};
+    qualified.push({slot:p.slot,score:p.rtt+2*p.jitter+50*requiredKbps/p.kbps});
   }
-  if(slots.size<2 || !best)return null;
-  return host!==undefined && host<=best.score+15 ? 0 : best.slot;
+  if(slots.size<2 || !qualified.length || (routes && !slots.has(0)))return null;
+  qualified.sort((a,b)=>a.score-b.score || a.slot-b.slot);
+  const best=qualified[0],host=qualified.find(p=>p.slot===0);
+  // Keep a fully working room. With a Direct majority, allow one update
+  // period of margin before asking everyone to join a different host.
+  if(host && routes?.state==='direct' && (routes.direct.length===routes.total ||
+     host.score<=best.score+50))return 0;
+  // When most players rely on relay, prefer testing a competitive volunteer
+  // with a proven path to this host. Other paths still need a new lobby.
+  if(routes?.state==='relay'){
+    const alt=qualified.find(p=>routes.direct.includes(p.slot));
+    if(alt && alt.score<=best.score+15)return alt.slot;
+  }
+  return host && host.score<=best.score+15 ? 0 : best.slot;
 }

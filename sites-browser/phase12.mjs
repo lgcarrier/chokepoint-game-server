@@ -22,6 +22,8 @@ const relaySlots=process.env.CHOKEPOINT_HYBRID==='1'?[1,2,4,6]:[];
 const faults=option('FAILURE_PERCENT',0,8);
 check(!(relayOnly && relaySlots.length) && (!faults || delay>0));
 const baseline=process.env.CHOKEPOINT_BASELINE==='1';
+const pattern=process.env.CHOKEPOINT_PATTERN??'move';
+check(['move','still','aim','mixed'].includes(pattern));
 
 async function initPage(page,role,slot) {
   if(relayOnly || relaySlots.includes(slot)) return page.addInitScript(()=>{window.RTCPeerConnection=undefined});
@@ -118,12 +120,26 @@ async function onDirect({host,players,wait,step}) {
   return events;
 }
 
+// An ACK percentile can hide an expired input or a long freeze. Count
+// command failures on all guests without recording credentials or inputs.
+async function guestTotals(players) {
+  const counters=await Promise.all(players.slice(1).map(page=>page.evaluate(()=>{
+    const report=qa.report();
+    const sum=k=>report.routes.reduce((n,r)=>n+r[k],0);
+    return [sum('acked'),sum('stalls'),sum('overflow'),sum('late'),report.routeChanges];
+  })));
+  return counters[0].map((_,i)=>counters.reduce((s,row)=>s+row[i],0));
+}
+
 async function onMixed({players,viewer,step,host,proxy}) {
   step(relayOnly?'Sites connection stability':'mixed connection stability');
   const counts=()=>host.evaluate(()=>{
     const {hostBatches,batchedExchanges,singleExchanges}=qa.network();
     return {hostBatches,batchedExchanges,singleExchanges};
   });
+  if(pattern!=='move')await Promise.all(players.map((page,i)=>page.evaluate(mode=>{qa.pattern=mode},
+    pattern==='mixed'?['move','aim','still'][i%3]:pattern)));
+  const initial=await guestTotals(players);
   const start=await counts();
   proxy?.begin(faults/100);
   const begin=performance.now();
@@ -155,6 +171,10 @@ async function onMixed({players,viewer,step,host,proxy}) {
   check(last.slice(1).every(r=>Number.isFinite(r.rttMs) && Number.isFinite(r.jitterMs)));
   const wire=proxy?.end();
   const stop=await counts();
+  const totals=await guestTotals(players);
+  const [acked,stalls,overflow,late,changes]=totals.map((v,i)=>v-initial[i]);
+  const commands={pattern,acked,stalls,overflow,late,changes};
+  check(acked>0 && !late && !overflow && !changes,'Command progress, expiry, overflow or unexpected route change');
   const batches=stop.hostBatches-start.hostBatches;
   const items=stop.batchedExchanges-start.batchedExchanges;
   const singles=stop.singleExchanges-start.singleExchanges;
@@ -170,7 +190,7 @@ async function onMixed({players,viewer,step,host,proxy}) {
     const t=p.relayTiming;
     check(t?.samples>0 && t.queueP95Ms>=0 && t.httpP95Ms>0 && t.serviceP95Ms>=0);
   }
-  return {elapsedMs:Math.round(elapsedMs),samples,averageHz,wire,hostRelay,maxStepP99Ms,maxHostUploadBps:maxHostUploadBps||undefined,
+  return {elapsedMs:Math.round(elapsedMs),samples,averageHz,wire,hostRelay,commands,maxStepP99Ms,maxHostUploadBps:maxHostUploadBps||undefined,
     maxSlowestDirectP95Ms:relayOnly?undefined:maxSlowestDirectP95Ms,maxRelayP95Ms,links};
 }
 

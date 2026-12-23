@@ -32,6 +32,7 @@ async function connect({role,slot,format}) {
   const qa=window.qa={
     send(packet){socket.send(JSON.stringify(packet))},
     network(){return socket.diagnostics()},
+    report(){return socket.inputReport()},
     lastSent(){return seq},
     disconnect(){clearInterval(timer);socket.close()},
     resume(){
@@ -51,6 +52,15 @@ async function connect({role,slot,format}) {
         qa.fired ||= me.magazine<first.magazine;
         const input={pitch:1.2,fire:!qa.fired && elapsed%20<8,
           forward:elapsed<30?1:0,right:elapsed<30?0:elapsed%60<30?1:-1};
+        // Optional exercise after admission and reconnection checks.
+        if(qa.pattern==='still'){input.forward=input.right=0;input.fire=false}
+        if(qa.pattern==='aim'){
+          input.yaw=Math.sin(seq/38)*.75;
+          input.pitch=1.2+.07*Math.sin(seq/13);
+          input.crouch=seq%130<18;
+          input.jump=seq%243<3;
+          input.fire=seq%48<5;
+        }
         qa.send({type:'input',seq:++seq,viewTick:qa.state.tick,input});
       },17);
     },

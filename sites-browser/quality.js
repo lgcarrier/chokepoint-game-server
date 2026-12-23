@@ -23,11 +23,21 @@ export class ExchangeWindow {
 // Record the first waiting sample per dispatch, not retransmissions.
 export class RelayTiming {
   constructor(){this.reset()}
-  reset(){this.values=[];this.http=undefined}
+  reset(){
+    this.values=[];
+    this.http=this.last=this.spread=undefined;
+  }
   record(now,queued,meter){
     const {httpMs,serviceMs}=meter;
     if(!Number.isFinite(httpMs) || httpMs<0 || httpMs>10000)return;
-    this.http=this.http===undefined?httpMs:this.http+(httpMs-this.http)/5;
+    if(this.last===undefined || now-this.last>2500){
+      this.http=httpMs;
+      this.spread=0;
+    }else{
+      this.spread+=(Math.abs(this.http-httpMs)-this.spread)/6;
+      this.http+=(httpMs-this.http)/5;
+    }
+    this.last=now;
     const valid=n=>Number.isFinite(n)&&n>=0&&n<=10000?Math.round(n):undefined;
     this.values.push([now,valid(queued),valid(httpMs),valid(serviceMs)]);
     if(this.values.length>512)this.values.shift();
@@ -41,12 +51,15 @@ export class RelayTiming {
     };
     return {samples:this.values.length,queueP95Ms:p95(1),httpP95Ms:p95(2),serviceP95Ms:p95(3)};
   }
-  // Leave room for a press or release in the four-request window.
-  // During a slowdown, throttle replaceable movement before the browser
-  // builds up a backlog. Unnumbered legacy and idle rates are unchanged.
-  cadence(inFlight,precise){
-    if(inFlight>=3)return 48;
-    return Math.min(48,Math.max(precise?28:35,Math.ceil((this.http??96)/3.25)));
+  // Measure completed HTTP exchanges instead of inferring capacity from
+  // round-trip gameplay ACKs (these also include the host's simulation tick).
+  // Four simultaneous requests remain a hard limit in Channel.poll. At
+  // steady state keep one action slot on fast links and some jitter margin
+  // on slow links. Spectators and absent players never accelerate.
+  cadence(precise,moving,now){
+    if(this.last===undefined || now-this.last>2500)return precise?30:moving?35:72;
+    const budget=Math.ceil((this.http+Math.min(40,this.spread*1.5))/3.8);
+    return Math.min(72,Math.max(precise?30:moving?37:50,budget));
   }
 }
 

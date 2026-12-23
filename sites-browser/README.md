@@ -35,6 +35,46 @@ For HTTP/1 or a measured browser queue delay above 45 ms, the host limits simult
 
 **F2** shows recent application upload in Mbit/s on the host. This counts Direct payloads and Sites request bodies, including spectator traffic, over a two-second window. It excludes transport headers and retransmissions. Three consecutive samples below 55 Hz, over the 16.7 ms tick budget or over 400 ms behind can trigger a host warning. Use **I → Match health** to inspect guest connections and **Save report** before a rematch. The local JSON includes sampled route counts, returns, upload and 95th-percentile guest round trips capped at 1,000 ms. The slot histories can span replacement players. No names, addresses, keys, invitations or room IDs are included. Guest F2 input acknowledgements are a separate end-to-end measurement.
 
+## Phase 15 private 5v5 field checks
+
+Direct capability 128 enables a three-message exchange in each direction on the ordered gameplay data channel. A healthy pulse alone cannot promote the connection. During validation both peers continue playing over Sites. A timeout after 2.4 seconds counts as a failed validation and triggers the existing per-link retry logic. A transient disconnected ICE state no longer tears down a working link. Silence, missing acknowledgements and terminal failures still do. During the first 800 ms of negotiation in the lobby, an admitted peer can poll at 100 ms. The candidate budget leaves room for four late mapped addresses after 16 ordinary candidates. Per-device discovery remains opt-in. Relay-only rooms never use WebRTC.
+
+For active numbered guests on Sites, a single deadline timer supplements the browser sweep. With recent HTTP timings the minimum interval is 30 ms for precision input, 37 ms for movement and 50 ms while holding position. The controller accounts for smoothed HTTP duration plus jitter headroom and caps the interval at 72 ms. Transitions wake the queue earlier. The four-request ceiling, backoff and host batching still apply. No extra timer runs for a spectator, an absent guest, the host or a legacy guest.
+
+**Custom teams → Compare hosts** now needs the host and a volunteer. Alongside the Phase 14 upload test, the host samples its own paths once per second using existing diagnostics. At least four observations are needed for healthy Direct and six for sustained relay use. At least 80% of the last twelve available observations must agree. Stale links, departed guests, forced relay links and spectators cannot earn Direct credit. If all guests have stable Direct, keep the current host when it meets the upload budget. A Direct majority gives it 50 ms of tolerance. When most guests need Sites, favor a volunteer with a proven path to this host within 15 ms of the best qualified score. The recommendation cannot measure paths between guests. Switching still requires fresh invitations.
+
+Sharing with the host starts off. Enable it in the guest lobby or toggle **F8** with **F2** visible during play. The host Worker advertises support on admission. It binds reports to an admitted guest slot and the current match. Roughly every two seconds, the guest can send a bounded input p95 and counts of stalls, late acknowledgements, overflows and route changes on the existing encrypted connection. The host sees current readings and age under **I → Match health**, separately from the host's own RTT and jitter. A missing reading is unknown. The host can save a local report including fresh values, failed Direct validations and the last observed successful setup and validation times in milliseconds. Setup includes validation. These fields exclude addresses and ICE details. A withdrawal clears the live value, and a missing report expires after 6.5 seconds. Reconnect and rematch reset consent. No other guest or spectator receives these numbers. Previously saved local copies are unaffected.
+
+### Phase 15 measurements
+
+Matched Chrome runs used ten automated player seats and a read-only viewer on one Mac with real browser Workers, a loopback Sites preview and seeded delay with ±10 ms jitter on each leg. The comparison uses the highest sampled rolling ten-second guest input acknowledgement p95 after disruption. It is illustrative, with one run per profile per build. Request counts cover the same sampling window for both builds. No remote NAT or ten-device rendering test is implied.
+
+| Setup and sample duration | Phase 14 relay p95 | Phase 15 relay p95 | Phase 14 requests | Phase 15 requests |
+| --- | ---: | ---: | ---: | ---: |
+| Holding position, relay only, 65 ms per leg, 24.5 s | 499 ms | 419 ms | 3,767 | 5,223 |
+| Movement, relay only, 65 ms per leg, 30.5 s | 420 ms | 402 ms | 7,120 | 7,998 |
+| Movement, relay only, 40 ms per leg, 34.5 s | 302 ms | 301 ms | 10,050 | 9,862 |
+| Mixed inputs, four Direct and five relay guests, 40 ms per leg, 3% HTTP failures, 35.5 s | 395 ms | 366 ms | 4,942 | 5,617 |
+
+All profiles averaged 60 Hz. The holding-position run used 39% more HTTP requests. The 40 ms movement difference is too small to claim a gain. The mixed run had a Direct peak of 152 ms in both builds. During the Phase 15 sample, 170 injected failures accompanied 18,804 acknowledged commands, zero one-second stalls, zero expired commands, zero overflows and no unexpected route changes. Before sampling, a forced close and one-way stall returned to Direct in 1.01 s and 1.76 s respectively. The relay carried new commands during recovery. A separate setup fault test blocks the return direction on one gameplay stream while nine guests play. It requires failed validation, continuing movement and fire, and automatic promotion on repair.
+
+Run against a local multiplayer preview with `CHOKEPOINT_PREVIEW_PORT` set. `CHOKEPOINT_PATTERN` accepts `still`, `aim`, `move` or `mixed`. Without an override all guests move.
+
+```sh
+node sites-browser/phase15-direct.mjs
+node sites-browser/phase12-lobby.mjs
+node sites-browser/phase12-ui.mjs
+CHOKEPOINT_RELAY_ONLY=1 CHOKEPOINT_ONE_WAY_MS=65 CHOKEPOINT_PATTERN=still CHOKEPOINT_SOAK_SECONDS=14 node sites-browser/phase12.mjs
+CHOKEPOINT_HYBRID=1 CHOKEPOINT_PATTERN=mixed CHOKEPOINT_FAILURE_PERCENT=3 CHOKEPOINT_SOAK_SECONDS=25 node sites-browser/phase12.mjs
+CHOKEPOINT_PATTERN=mixed CHOKEPOINT_SOAK_SECONDS=180 node sites-browser/phase12.mjs
+```
+
+With eight Direct guests, one relayed guest and a viewer, a 190.5-second mixed-input sample ran alongside other Chrome suites. It averaged 60 Hz with 100,847 commands acknowledged, zero stalls, expired commands or overflows and no unplanned route changes. The highest ten-second p95 sampled on Direct was 153 ms and on Sites was 638 ms. Repeating with the other test suites closed for 100.5 seconds yielded 60 Hz, 53,205 acknowledged commands, zero stalls, expired inputs, overflows or route changes and sampled peaks of 145 ms and 345 ms respectively. This shorter run did not reproduce the spike. The difference does not establish its cause.
+
+On multiplayer Site version 14, three tabs on the same Mac joined a 5v5 room with seven bots and Sites relay only. All three volunteers compared hosts. The two guests measured 431 ms and 461 ms input p95 since joining at the movement check, with no one-second stalls or late inputs. The moving guest's ten-second p95 was 455 ms with a queue p95 of 47 ms and HTTP p95 of 167 ms including 76 ms of Sites handling. The host ran at 60 Hz and displayed only the opted-in guest's readings, both after the second guest enabled sharing, and one again after withdrawal. The test room was closed. These are point observations of the private service.
+
+A live trial still needs ten people on several independent networks. Check sustained guest p95 against 150 ms on Direct and 350 ms on Sites, collect optional reports, and repeat with a different host. The slower relay profiles exceed that target. Allow for HTTP request volume and browser scheduling when evaluating the tradeoff.
+
 ## Phase 14 host comparison and relay pacing
 
 **Custom teams → Compare hosts** is optional. Before pressing Ready, two or more players can run **Test my connection**. Each device makes one warmup, three timed empty requests and a 128 KiB random upload to the same private origin. The host sees the median round trip to Sites, its range and an upload estimate that includes the round trip. The game Worker uses the admitted channel slot, keeps only three bounded numbers and removes them on departure, countdown or expiry after two minutes. Guests never receive the other results. These self-reported measurements affect neither admission nor gameplay.

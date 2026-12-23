@@ -76,6 +76,10 @@ try{
   }
   check(await guest.locator('#room-manager').isHidden());
   await capture(host,'host');
+  stage='guest consent defaults off and does not follow a reload';
+  check(await host.locator('#room-sharing').isHidden());
+  check(!await guest.isChecked('#room-share-inputs'));
+  await guest.check('#room-share-inputs');
   stage='two volunteers and one private recommendation';
   await guest.setViewportSize({width:390,height:844});
   for(const p of [host,guest]){
@@ -83,6 +87,8 @@ try{
     await p.click('#room-probe');
   }
   await host.locator('#room-rank .preferred').waitFor();
+  await host.locator('#room-evidence[data-state=direct]').waitFor({timeout:24000});
+  check(await guest.locator('#room-evidence').isHidden());
   check(await host.locator('#room-rank>div').count()===2);
   check((await host.innerText('#room-rank')).includes('Flocon'));
   check((await guest.innerText('#room-progress')).includes('Sent to host'));
@@ -118,6 +124,8 @@ try{
   stage='guest reload';
   await guest.reload({waitUntil:'domcontentloaded'});
   await seat(guest,'OPS-0');
+  check(!await guest.isChecked('#room-share-inputs'));
+  await guest.check('#room-share-inputs');
   await host.click('#room-ready');
   await guest.click('#room-ready');
   await Promise.all([seat(host,'MRC-1','playing'),seat(guest,'OPS-0','playing')]);
@@ -160,6 +168,7 @@ try{
   await host.keyboard.press('F2');
   await host.keyboard.press('i');
   await host.locator('#room-links').filter({hasText:'Flocon'}).waitFor();
+  await host.locator('#room-links .shared-inputs').filter({hasText:/\d+ ms/}).waitFor();
   await capture(host,'network');
   const download=host.waitForEvent('download');
   await host.click('#room-report');
@@ -167,6 +176,22 @@ try{
   check(!/Canot|Flocon|invite|token|room|https?:/.test(body));
   const report=JSON.parse(body);
   check(report.samples>0 && report.peakUploadBytesPerSec>0 && report.peers[0].slot===1);
+  const peer=report.peers[0];
+  check(peer.guestInput.p95Ms>0 && peer.guestInput.ageMs<6500 && peer.directAttempts>=1);
+  check(peer.directSetupMs>=peer.directVerifyMs && peer.directVerifyMs>=0 && peer.directValidationFailures===0);
+  check(!/candidate|address|nickname|credential|sdp|secret/i.test(body));
+  stage='stats withdrawn during play';
+  await guest.keyboard.press('F2');
+  await meter.filter({hasText:/F8/}).waitFor();
+  await guest.keyboard.press('F8');
+  await host.locator('#room-links .no-inputs').waitFor();
+  const withdrawn=host.waitForEvent('download');
+  await host.click('#room-report');
+  const clean=JSON.parse(await readFile(await (await withdrawn).path(),'utf8'));
+  check(!('guestInput' in clean.peers[0]));
+  await guest.keyboard.press('F8');
+  await host.locator('#room-links .shared-inputs').waitFor();
+  await guest.keyboard.press('F2');
   stage='release disconnected player';
   // Keep this tab's old sessionStorage to exercise a fresh invitation
   // after the host revokes the previous return credential.

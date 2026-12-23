@@ -5,10 +5,15 @@ import {Pulse} from './quality.js';
 
 // The match has a single data m-line. Keep ICE signalling bounded, local
 // to the active generation, and independent of audio/video negotiation.
-const candidateLimit=16;
+// A VPN or a machine with many interfaces can gather a long list of local
+// candidates before the STUN reply. Reserve a small, separate overflow
+// budget for the late public mappings on both signalling endpoints.
+const candidateLimit=16,mappedExtra=4;
 export function retainCandidate(set,value){
   if(typeof value!=='string' || value.length>512 || !value.startsWith('candidate:') ||
-      /[^ -~]/.test(value) || set.size>=candidateLimit || set.has(value))return false;
+      /[^ -~]/.test(value) || set.has(value))return false;
+  const limit=candidateLimit+(/ typ (?:srflx|prflx)(?: |$)/.test(value)?mappedExtra:0);
+  if(set.size>=limit)return false;
   set.add(value);
   return true;
 }
@@ -34,7 +39,7 @@ async function selectedPath(pc){
   if([local,remote].every(type=>['host','srflx','prflx'].includes(type)))return 'mapped';
 }
 
-export function openDirect({offer,pulse,trickle,discovery},report) {
+export function openDirect({offer,pulse,trickle,discovery,verify},report) {
   // The local player opts into address discovery per device. An SDP,
   // invitation, or peer cannot select an endpoint or turn this on.
   const iceServers=discovery===true ? [{urls:'stun:stun.cloudflare.com:3478'}] : [];
@@ -42,10 +47,15 @@ export function openDirect({offer,pulse,trickle,discovery},report) {
   let closed=false,dc,probe,timer,pressureAt=0;
   let remoteReady=false,answerPending=false,localSent=false,finishGathering;
   const local=new Set(),remote=new Set();
-  const fail=()=>{if(!closed)report('failed')};
-  pc.onconnectionstatechange=()=>{
-    if(['failed','closed','disconnected'].includes(pc.connectionState))fail();
+  let validating=false,validated=false,verifyTimer,verifyStart;
+  const fail=()=>{if(!closed)report('failed',validating?'verification':undefined)};
+  // A transient "disconnected" can occur while switching networks even
+  // when data is still flowing. Leave silence and one-way stalls to the
+  // existing gameplay watchdog. Terminal ICE or SCTP errors fail at once.
+  const stateChanged=()=>{
+    if([pc.connectionState,pc.iceConnectionState].some(s=>s==='failed'||s==='closed'))fail();
   };
+  pc.onconnectionstatechange=pc.oniceconnectionstatechange=stateChanged;
   let inspection=0;
   function inspectPath(){
     const current=++inspection;
@@ -54,7 +64,7 @@ export function openDirect({offer,pulse,trickle,discovery},report) {
     }).catch(()=>{}); // Optional metrics cannot take down the game channel.
   }
   function probeNow(){
-    if(closed || !probe || dc?.readyState!=='open')return;
+    if(closed || !validated || !probe || dc?.readyState!=='open')return;
     const now=performance.now();
     probe.tick(now);
     report('probes',probe.report(now));
@@ -70,19 +80,47 @@ export function openDirect({offer,pulse,trickle,discovery},report) {
     if(channel.label!=='frimas'||dc){channel.close();return}
     dc=channel;
     dc.binaryType='arraybuffer';
-    dc.onopen=()=>{
-      if(closed)return;
-      report('open');
+    // Keep signalling and gameplay on Sites until both sides demonstrate
+    // bidirectional progress on this exact reliable channel. A separate
+    // pulse can succeed even when the gameplay stream is blackholed.
+    // The fixed markers carry no application data. Each side sends each
+    // marker once, in order, on a newly created data channel.
+    const markers=['?cp15','!cp15','+cp15'];
+    let stage=0;
+    function promote(){
+      clearTimeout(verifyTimer);
+      validating=false;
+      validated=true;
+      report('open',verify?Math.round(performance.now()-verifyStart):undefined);
       probeNow();
       pc.sctp?.transport?.iceTransport?.addEventListener?.('selectedcandidatepairchange',inspectPath);
       inspectPath();
+    }
+    function sendMarker(){
+      try{dc.send(markers[stage])}catch{fail()}
+    }
+    dc.onopen=()=>{
+      if(closed || validating || validated)return;
+      if(!verify)return promote();
+      validating=true;
+      verifyStart=performance.now();
+      verifyTimer=setTimeout(fail,2400);
+      sendMarker();
     };
     dc.onerror=dc.onclose=fail;
     dc.onmessage=({data})=>{
       if(closed)return;
+      if(!validated){
+        if(!validating || data!==markers[stage])return;
+        if(++stage===markers.length)promote();
+        else sendMarker();
+        return;
+      }
       if((typeof data==='string' && data.length<=65000) ||
           (data instanceof ArrayBuffer && data.byteLength<=65000))report('data',data);
     };
+    // A remotely created channel may already be open on delivery.
+    if(dc.readyState==='open')dc.onopen();
   }
   async function addCandidate(value){
     // A browser may reject a candidate from a different address family.
@@ -146,7 +184,7 @@ export function openDirect({offer,pulse,trickle,discovery},report) {
     },
     send(data){
       if(closed)return;
-      if(dc?.readyState!=='open' || dc.bufferedAmount>131072)return fail();
+      if(!validated || dc?.readyState!=='open' || dc.bufferedAmount>131072)return fail();
       // Report congestion to the host before the hard disconnect limit.
       // Keep the data channel reliable and ordered for commands and events.
       if(dc.bufferedAmount>=8192 && performance.now()>=pressureAt){
@@ -158,6 +196,7 @@ export function openDirect({offer,pulse,trickle,discovery},report) {
     close(){
       closed=true;
       finishGathering?.();
+      clearTimeout(verifyTimer);
       clearInterval(timer);
       pc.close();
     },

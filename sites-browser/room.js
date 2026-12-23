@@ -1,5 +1,5 @@
-import {measureHost,recommendHost} from './host-check.js';
-import {connectionCheck,hostMonitor,lobbyLinks} from './match-health.js';
+import {measureHost,recommendHost,hostRoutes} from './host-check.js';
+import {connectionCheck,hostMonitor,inputSummary,lobbyLinks} from './match-health.js';
 
 // Private Sites room. The Worker owns seats, ready votes, countdown and score.
 // This controller displays confirmed state and only sends the local player's edits.
@@ -80,6 +80,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
         'Envoyez 128 Kio de données de test à Sites. Seul l’hôte reçoit le délai, sa variation et le débit estimé. Les résultats expirent après deux minutes.')}</p>
       <button type="button" id="room-probe"></button>
       <div id="room-progress" role="status"></div>
+      <div id="room-evidence" hidden></div>
       <div id="room-advice" role="status"></div>
       <div id="room-rank"></div>
     </div>
@@ -93,6 +94,11 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     </div>
     <button type="button" id="room-ready" aria-pressed="false"></button>
     <output id="room-countdown" hidden></output>
+    <label id="room-sharing" hidden>
+      <input type="checkbox" id="room-share-inputs" autocomplete="off">
+      <span>${t('Share input delay and connection counts with the host. They can save these numbers.',
+        'Partager mes délais et mes compteurs réseau avec l’hôte. L’hôte peut enregistrer ces données.')}</span>
+    </label>
     <p id="room-tip"></p>
     <button type="button" id="room-input-report" hidden>${t('Save input latency report','Enregistrer le rapport de latence')}</button>`;
   notice.insertBefore(card,panel);
@@ -144,6 +150,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
   // a running simulation or its invitation keys to a different browser.
   const compare=find('compare'),candidates=find('candidates'),probe=find('probe');
   const progress=find('progress'),rank=find('rank'),advice=find('advice');
+  const evidence=find('evidence'),routeHistory=hostRoutes();
   let reports=[],cooldown=0,pendingCheck=false,checkGeneration=0,expires=0,painted;
   const eligible=()=>format && lobby?.stage==='setup' && session.role!=='spectator' && !!local();
   const rate=kbps=>(kbps/1000).toFixed(1).replace('.',t('.',','))+' Mbit/s';
@@ -165,7 +172,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       else ready.scrollIntoView({block:'nearest'});
     }
   };
-  function renderChecks(){
+  function renderChecks(info){
     compare.hidden=!eligible();
     if(compare.hidden){showCandidates(false);return}
     const now=performance.now();
@@ -182,13 +189,14 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       return (p.name || roleName(p.role))+' · '+seatName(p);
     };
     const rows=reports.filter(p=>player(p.slot));
-    const key=JSON.stringify(rows.map(p=>[p,label(p.slot)]));
+    const routes=routeHistory.sample(players,(info??network())?.peers,transport()?.discoveryAvailable,now);
+    const key=JSON.stringify([routes,rows.map(p=>[p,label(p.slot)])]);
     if(key===painted)return;
     painted=key;
     compare.textContent=t('Compare hosts','Comparer les hôtes')+(rows.length?' ('+rows.length+')':'');
     // Allow 400 kbit/s per remote seat plus a spectator and burst margin.
     const required=400*players.length;
-    const best=recommendHost(rows,required);
+    const best=recommendHost(rows,required,routes);
     rank.replaceChildren();
     for(const row of rows){
       const line=document.createElement('div'),person=document.createElement('b'),value=document.createElement('span');
@@ -197,14 +205,24 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       value.textContent=stats(row);
       line.append(person,value);rank.append(line);
     }
-    advice.textContent=rows.length<2?
-      t('Ask at least two players to test. Target upload for this room is ',
-        'Invitez au moins deux joueurs à faire le test. La partie demande environ ')+rate(required)+'.':
+    const direct=routes.direct.length+'/'+routes.total;
+    evidence.hidden=false;
+    evidence.dataset.state=routes.state;
+    evidence.textContent=routes.state==='sites-only'?t('Relay only · Sites tests guide this choice.',
+      'Relais uniquement · Choix selon les tests Sites.'):
+      !routes.total?t('Waiting for guests.','En attente des invités.'):
+      routes.state==='checking'?t('Checking guest connections…','Vérification des connexions…'):
+      routes.state==='relay'?routes.relay+'/'+routes.total+t(' guests rely on Sites.',' invités passent par Sites.'):
+      t('Stable Direct links to you · ','Liens directs stables avec vous · ')+direct;
+    advice.textContent=!rows.some(p=>p.slot===0)?
+      t('Test your connection first. Upload target is ','Testez votre connexion. Débit visé de ')+rate(required)+'.':
+      rows.length<2?t('Ask a guest to test. Upload target is ','Invitez un joueur à faire le test. Débit visé de ')+rate(required)+'.':
       best===null?t('No volunteer reached the upload target of ','Aucun volontaire n’a atteint le débit visé de ')+rate(required)+'.':
-      best===0?t('Keep this host.','Gardez cet hôte.'):
-      t('Suggested host → ','Hôte suggéré → ')+label(best)+'. '+
-      t('Ask them to create a new room and share fresh links. This room stays here.',
-        'Demandez à cette personne de créer une autre partie et d’envoyer de nouveaux liens. Cette partie reste ici.');
+      best===0?routes.state==='relay'?
+        t('Keep hosting. Check Internet Direct with guests.','Gardez la partie. Vérifiez Direct par Internet avec les invités.'):
+        t('Keep this host.','Gardez cet hôte.'):
+      t('Try ','Essayez ')+label(best)+t(' as host in a new room. Other links are untested.',
+        ' comme hôte dans une autre partie. Autres liens non testés.');
   }
   probe.onclick=async()=>{
     if(!eligible() || pendingCheck || cooldown>performance.now())return;
@@ -230,6 +248,8 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     }
   };
   function clearChecks(){
+    routeHistory.clear();
+    evidence.hidden=true;
     checkGeneration++;
     pendingCheck=false;progress.textContent='';reports=[];painted=undefined;
     cooldown=expires=0;
@@ -412,9 +432,13 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     <div class="health-head"><strong>${t('Match health','État de la partie')}</strong><button type="button" id="room-report">${t('Save report','Enregistrer le rapport')}</button></div>
     <div id="room-rates"></div>
     <p id="room-alert" hidden></p>
+    <div id="room-input-head" hidden>
+      <span>${t('Player','Joueur')}</span><span>${t('Route · RTT · Jitter','Liaison · RTT · Gigue')}</span>
+      <span class="input-columns"></span>
+    </div>
     <div id="room-links"></div>
-    <p>${t('The report stays on this device and excludes names and links.',
-      'Le rapport reste sur cet appareil et exclut les noms et les liens.')}</p>`;
+    <p>${t('Input p95 covers 10 s. Counts start at join. Local reports exclude names and links.',
+      'Délai p95 sur 10 s. Compteurs depuis la connexion. Rapports locaux sans noms ni liens.')}</p>`;
   panel.insertBefore(healthPanel,manager);
   let monitor=hostMonitor(),remote=[],receivedAt=-Infinity,sharedAt=-Infinity,lastShared='';
   let readout='',liveLinks=[];
@@ -430,6 +454,36 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     if(monitor.sampled)download(monitor.report(),'frimas-network.json');
   };
   const guestInputs=()=>session.role==='guest'?inputReport?.():undefined;
+  // Guests explicitly opt in for this connection and match. No URL,
+  // saved preference, seat replacement or rematch inherits their choice.
+  const share=find('share-inputs');
+  let canShare=false,lastInputShare=-Infinity;
+  function resetSharing(){
+    share.checked=false;
+    lastInputShare=-Infinity;
+  }
+  function updateSharing(){
+    if(!canShare || lobby?.stage!=='playing')return;
+    if(!share.checked){
+      send({type:'inputHealth',match:lobby.match,clear:true});
+      lastInputShare=-Infinity;
+    }
+  }
+  share.onchange=updateSharing;
+  function toggleSharing(){
+    if(!canShare || lobby?.stage!=='playing')return false;
+    share.checked=!share.checked;
+    updateSharing();
+    return true;
+  }
+  function shareSample(info,now){
+    if(!canShare || !share.checked || lobby?.stage!=='playing' ||
+        now-lastInputShare<1800)return;
+    const summary=inputSummary(info,guestInputs());
+    if(!summary)return;
+    send({type:'inputHealth',match:lobby.match,...summary});
+    lastInputShare=now;
+  }
   function saveInputs(){
     const data=guestInputs();
     if(!data?.routes.length)return false;
@@ -454,7 +508,9 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     return '\n'+t('Input p95 since joining','Délai p95 depuis la connexion')+
       '\n'+paths.join(' · ')+costs+
       '\n'+t('Stalls ≥1 s','Pauses ≥1 s')+'  '+stalls+' · '+t('Late >3 s','Retards >3 s')+'  '+late+
-      '\n'+t('Shift + F2 · Save local report','Maj + F2 · Enregistrer le rapport local');
+      '\n'+t('Shift + F2 · Save local report','Maj + F2 · Enregistrer le rapport local')+
+      (canShare?'\n'+(share.checked?t('F8 · Stop sharing stats with host','F8 · Arrêter le partage avec l’hôte'):
+        t('F8 · Share delay and counts with host','F8 · Partager délais et compteurs avec l’hôte')):'');
   }
   const quality=health=>({
     checking:t('Checking','Vérification'),weak:t('Unstable','Instable'),
@@ -470,6 +526,33 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     return warning==='host'?t('Host under load','Hôte surchargé'):
       warning==='link'?t('Unstable connection','Connexion instable'):'';
   }
+  const headings=[t('Input p95','Délai p95'),t('Stalls','Pauses'),t('Late','Retards'),
+    t('Overflow','Débord.'),t('Switches','Bascules'),t('Age','Âge')];
+  const inputHead=healthPanel.querySelector('#room-input-head');
+  function columns(values){
+    return values.map((value,i)=>{
+      const cell=document.createElement('span');
+      cell.textContent=value;
+      cell.dataset.label=headings[i];
+      return cell;
+    });
+  }
+  inputHead.lastElementChild.append(...columns(headings));
+  function addReading(row,link,now){
+    const reading=monitor.guestInput(link.slot,now);
+    const output=document.createElement('span');
+    if(reading){
+      const {p95Ms,stalls,late,overflow,routeChanges,ageMs}=reading;
+      output.className='input-columns shared-inputs';
+      output.append(...columns([p95Ms===null?'–':p95Ms+' ms',stalls,late,overflow,routeChanges,
+        Math.floor(ageMs/1000)+' s']));
+      output.classList.toggle('delayed',p95Ms>(link.peerRoute==='Direct'?150:350));
+    }else{
+      output.className='no-inputs';
+      output.textContent=t('No shared data','Aucune donnée partagée');
+    }
+    row.append(output);
+  }
   function paintHealth(){
     healthPanel.hidden=session.role!=='host' || !monitor.sampled;
     if(healthPanel.hidden || panel.hidden)return;
@@ -480,6 +563,8 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       t('Check the affected player’s route below.','Vérifiez la connexion du joueur touché ci-dessous.'));
     healthPanel.querySelector('#room-rates').textContent=readout;
     const list=healthPanel.querySelector('#room-links');
+    const now=performance.now();
+    inputHead.hidden=!liveLinks.length;
     list.replaceChildren(...liveLinks.map(link=>{
       const row=document.createElement('div');
       row.dataset.health=link.health;
@@ -488,28 +573,37 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       who.textContent=p?actor(p):guest;
       if(p)row.style.order=(p.team==='OPS'?0:5)+Number(p.seat.slice(4));
       const route=document.createElement('span');
-      route.textContent=label(link);
+      const ms=value=>Number.isFinite(value)?Math.round(value)+' ms':'–';
+      route.className='health-route';
+      route.dataset.label=t('Route · RTT · Jitter','Liaison · RTT · Gigue');
+      route.textContent=routeName(link.peerRoute)+' · '+ms(link.rttMs)+' · '+ms(link.jitterMs);
+      route.title=quality(link.health);
       row.append(who,route);
+      addReading(row,link,now);
       return row;
     }));
   }
   function sample(info,state,gap,now) {
+    if(session.role==='guest' && state?.status==='playing')shareSample(info,now);
     if(session.role!=='host' || !state)return '';
     const warning=monitor.sample(info,state,gap,now);
     const fmt=(n,digits)=>Number.isFinite(n)?n.toFixed(digits):'–';
     readout=t('Upload','Envoi')+' '+fmt(info.uploadBps*8/1e6,2)+' Mbit/s · '+
       fmt(state.serverHz||null,1)+' Hz · '+fmt(state.stepP99Ms||null,1)+' ms p99';
-    liveLinks=lobbyLinks(info.peers??(info.peerRoute?[{...info,slot:1}]:[]));
+    const peers=info.peers??(info.peerRoute?[{...info,slot:1}]:[]);
+    liveLinks=lobbyLinks(peers);
+    for(const link of liveLinks)link.jitterMs=peers.find(p=>p.slot===link.slot)?.jitterMs;
     paintHealth();
     return warningText(warning);
   }
   function refreshPath() {
     if(confirmUntil && confirmUntil<performance.now())resetRelease();
     if (card.hidden) return;
+    if(session.role==='host' && lobby?.score)paintHealth();
     syncDiscovery();
     const info=network();
     directControls(info);
-    renderChecks();
+    renderChecks(info);
     const via=route(info);
     const lag=Number.isFinite(info?.rttMs) && via!=='Host' ? ' · '+Math.round(info.rttMs)+' ms' : '';
     path.textContent=routeSummary(info)+(format && session.role==='host'?'':lag);
@@ -613,6 +707,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       }
     }
     card.querySelector('.room-fields').hidden=!player || ended;
+    find('sharing').hidden=!player || !canShare || ended;
     find('check').hidden=!format || ended;
     team.parentElement.hidden=!!format;
     assign.parentElement.hidden=!format;
@@ -659,7 +754,12 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     refreshPath();
   }
   return {
-    preferences,display,sample,seatError,inputMeter,saveInputs,hostDiscovery,
+    preferences,display,sample,seatError,inputMeter,saveInputs,hostDiscovery,toggleSharing,
+    inputHealth(packet){
+      if(session.role!=='host' || lobby?.stage!=='playing' || packet.match!==lobby.match)return;
+      monitor.receive(packet,performance.now());
+      if(packet.clear)paintHealth();
+    },
     hostChecks(packet){
       if(session.role!=='host' || !eligible() || !Array.isArray(packet.rows))return;
       reports=packet.rows;
@@ -672,6 +772,8 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       refreshPath();
     },
     welcome(packet){
+      resetSharing();
+      canShare=session.role==='guest' && packet.inputReports===true;
       clearChecks();
       mode=packet.mode;fair=packet.fairPlay===true;lobby=undefined;
       // A transport reconnect in this document keeps the local selection.
@@ -687,6 +789,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     update(packet) {
       if(lobby && lobby.match!==packet.match){
         monitor=hostMonitor();
+        resetSharing();
         healthPanel.hidden=true;
       }
       if(lobby?.revision!==packet.revision)resetRelease();
