@@ -96,6 +96,12 @@ try {
   stage='player invitation';
   const link=await invitation('#invite-link','invite');
   await guest.goto(link.href,navigation);
+  stage='player readiness';
+  await guest.locator('#room-ready').waitFor({timeout:90000});
+  for (const page of [host,guest]) {
+    await page.locator('#room-ready[aria-pressed="false"]').click();
+    await page.locator('#room-ready[aria-pressed="true"]').waitFor();
+  }
   const local=await ready(host,'host','OPS-0');
   const other=await ready(guest,'guest','OPS-1');
   check(local.room===other.room);
@@ -108,6 +114,14 @@ try {
   const first=await ready(viewer,'spectator',null);
   check(first.room===local.room && first.seq===0 && first.loadouts===10);
   stage='touch scoreboard and free flight';
+  await flight(viewer);
+  stage='spectator reload';
+  const prior=await viewer.evaluate(()=>window.__localMatch.tick);
+  await viewer.reload(navigation);
+  const resumed=await ready(viewer,'spectator',null);
+  check(resumed.room===local.room && resumed.tick>prior && resumed.seq===0 && resumed.loadouts===10);
+  for (const id of ['#room-ready','#room-team','#room-name','#invite-link','#cancel-private'])
+    check(await viewer.locator(id).isHidden());
   await flight(viewer);
   stage='spectator revocation';
   const before=await viewer.evaluate(()=>window.__localMatch.tick);
@@ -135,7 +149,7 @@ try {
   await guest.waitForFunction(()=>window.__localMatch.connection==='closed');
   terminated=true;
   check(errors===0);
-  console.log('Local Sites co-op passed. Three independent profiles, eight bots, two-team mobile scoreboard, touch free flight, zero player inputs from viewer, viewer revocation, used player link denied, host cancellation.');
+  console.log('Local Sites co-op passed. Three independent profiles, eight bots, two-team mobile scoreboard, touch free flight, zero player inputs from viewer, viewer reload and revocation, used player link denied, host cancellation.');
 } catch (e) {
   // Navigation failures can include invitation links. Emit only static labels.
   throw Error('Spectator check failed at '+stage+' ('+(e.stack?.match(/spectator\.mjs:\d+/)?.[0]||'browser')+', page errors '+errors+')');

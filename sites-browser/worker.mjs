@@ -2,7 +2,7 @@ import {createPrivateRooms} from '../src/private.mjs';
 
 // One Worker per match. Channel IDs and roles belong to the trusted bridge.
 // Only the packet field of a message may originate from a remote peer.
-const rooms=createPrivateRooms({maxRooms:1,reserveMs:90_000});
+const rooms=createPrivateRooms({maxRooms:1,reserveMs:90_000,allowLobby:true});
 const peers=new Map();
 const opening=new Map([['host','create'],['guest','join'],['spectator','watch']]);
 const reservations=new Map();

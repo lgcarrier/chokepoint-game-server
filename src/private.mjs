@@ -9,19 +9,23 @@ const only=(packet,...keys)=>Object.keys(packet).every(k=>k==='type'||keys.inclu
 
 // Public room identity, one-use guest invitation and per-seat reconnect
 // tokens are separate. This registry never exposes a list of running rooms.
-export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=600_000,maxRooms=4,fairPlay=false}={}) {
+export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=600_000,maxRooms=4,fairPlay=false,allowLobby=false}={}) {
   const rooms=new Map();
   for (const value of [inviteMs,reserveMs,waitingMs,maxRooms]) {
     if (!Number.isSafeInteger(value) || value<=0) throw RangeError('Invalid private room limit');
   }
 
-  function create(mode,client,requested) {
+  function create(mode,client,requested,lobby) {
     const filtered=mode==='versus' && (fairPlay || requested===true);
     const room=randomUUID();
-    const game=createRoom(mode,{reserveMs,fairPlay:filtered});
+    const game=createRoom(mode,{reserveMs,fairPlay:filtered,lobby});
     const waitingUntil=performance.now()+waitingMs;
     const peers=new Set();
-    let secret,expires,closed=false,grant,owner,viewer;
+    let secret,expires,closed=false,grant,owner,viewer,rematchUntil;
+    const finished=()=>!lobby && game.status==='ended';
+    function inviteDeadline(until) {
+      return Math.min(until,game.status==='waiting' ? waitingUntil : rematchUntil ?? Infinity);
+    }
 
     function renew() {
       // A guest who opened the link but hasn't loaded the game can be
@@ -31,7 +35,7 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
       expires=performance.now()+inviteMs;
     }
     function invite() {
-      const deadline=game.status==='waiting' ? Math.min(expires,waitingUntil) : expires;
+      const deadline=inviteDeadline(expires);
       const left=Math.ceil(deadline-performance.now());
       if (secret && left>0) return {invite:secret,expiresInMs:left};
     }
@@ -43,7 +47,7 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
       const info={status};
       if (status==='invited') info.invite=viewer.invite;
       if (status!=='connected') {
-        const deadline=game.status==='waiting' ? Math.min(until,waitingUntil) : until;
+        const deadline=inviteDeadline(until);
         info.expiresInMs=Math.max(0,Math.ceil(deadline-now));
       }
       return info;
@@ -90,7 +94,8 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
       setViewer(current);
       return {
         input(packet) {
-          if (!hostCommands.has(packet.type) || !only(packet)) return false;
+          const lobbyCommand=lobby && packet.type==='lobby';
+          if (!lobbyCommand && (!hostCommands.has(packet.type) || !only(packet))) return false;
           client.send({type:'error',code:'forbidden'});
           return true;
         },
@@ -119,7 +124,7 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
       const session=game.join({
         send(packet) {
           if (packet.type==='welcome') {
-            host=packet.seat===modes.get(mode)[0];
+            host=lobby ? packet.role==='host' : packet.seat===modes.get(mode)[0];
             Object.assign(packet,{room,role:host?'host':'guest',reserveMs});
             if (host) {
               owner=client;
@@ -145,13 +150,14 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
       return {
         input(packet) {
           if (closed) return true;
+          if (!peers.has(client)) return false;
           if (!hostCommands.has(packet.type)) return session.input(packet);
           if (!only(packet)) return false;
           if (!host || filtered && (packet.type==='inviteSpectator' || packet.type==='revokeSpectator')) client.send({type:'error',code:'forbidden'});
           else if (packet.type==='cancel') close('cancelled');
           else if (packet.type==='revokeSpectator') resetViewer(false);
-          else if (packet.type==='inviteSpectator' && game.status!=='ended') resetViewer(true);
-          else if (game.reservation(1)!==0 || game.status==='ended') client.send({type:'error',code:'seatReserved'});
+          else if (packet.type==='inviteSpectator' && !finished()) resetViewer(true);
+          else if (game.reservation(1)!==0 || finished()) client.send({type:'error',code:'seatReserved'});
           else {
             renew();
             client.send({type:'invite',...invite()});
@@ -166,14 +172,14 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
       };
     }
     function isExpired(now) {
-      return game.expired(now) ||
+      return game.expired(now) || (rematchUntil!==undefined && now>=rematchUntil) ||
         (game.status==='waiting' && (now>=waitingUntil || game.reservation(0,now)===0));
     }
     function admit(client,packet) {
       // The timer can run late. Never allow an expired room to be revived
       // between its deadline and the next scheduler pass.
       const now=performance.now();
-      if (closed || isExpired(now) || game.status==='ended')
+      if (closed || isExpired(now) || finished())
         return error(packet.type==='resume' ? 'invalidToken' : 'invalidInvite');
       if (packet.type==='watch') return canWatch(packet.invite,now) ? watch(client) : error('invalidInvite');
       if (packet.type==='resume') {
@@ -194,7 +200,7 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
     // Only this browser may then load the game and open its guest socket.
     function redeem(packet) {
       const now=performance.now();
-      if (packet.mode!==mode || closed || isExpired(now) || game.status==='ended') return;
+      if (packet.mode!==mode || closed || isExpired(now) || finished()) return;
       if (packet.spectator===true) {
         if (!canWatch(packet.invite,now)) return;
         const current={key:newSecret(),mode,room,spectator:true};
@@ -209,7 +215,7 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
     }
     function authorized(key) {
       const now=performance.now();
-      if (closed || isExpired(now) || game.status==='ended') return;
+      if (closed || isExpired(now) || finished()) return;
       if (viewer?.grant && key===viewer.grant.key && now<viewer.until) return viewer.grant;
       if (!grant || key!==grant.key) return;
       if (grant.token ? game.reservation(1,now)===0 : now>=grant.until) return;
@@ -228,8 +234,12 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
         owner?.send({type:'invite'});
       }
       if (isExpired(now)) close('expired');
-      else if (game.status==='ended') close('ended');
-      else game.advance(now);
+      else if (finished()) close('ended');
+      else {
+        game.advance(now);
+        if (lobby && game.status==='ended') rematchUntil ??= now+waitingMs;
+        else rematchUntil=undefined;
+      }
     }
     renew();
     rooms.set(room,{admit,advance,redeem,authorized,connectGuest});
@@ -238,10 +248,13 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs=30_000,waitingMs=
 
   function connect(client,packet) {
     if (packet.type==='create') {
-      if (!only(packet,'mode','fairPlay') || !modes.has(packet.mode) ||
+      const lobby=allowLobby && packet.lobby===true;
+      if (!only(packet,'mode','fairPlay',...(lobby ? ['lobby','name','team'] : [])) ||
+          ('name' in packet && typeof packet.name!=='string') ||
+          ('team' in packet && !['OPS','MRC'].includes(packet.team)) || !modes.has(packet.mode) ||
           ('fairPlay' in packet && (typeof packet.fairPlay!=='boolean' || packet.mode!=='versus'))) return error('invalidJoin');
       if (rooms.size>=maxRooms) return error('capacity');
-      return create(packet.mode,client,packet.fairPlay);
+      return create(packet.mode,client,packet.fairPlay,lobby && {name:packet.name,team:packet.team});
     }
     const resume=packet.type==='resume', field=resume?'token':'invite';
     if ((!resume && packet.type!=='join' && packet.type!=='watch') || !only(packet,'room',field)) return error('invalidJoin');

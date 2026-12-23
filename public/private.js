@@ -1,6 +1,6 @@
 // A link authorizes a single admission. Only the per-seat token can resume.
 // Keep it in the current tab and never put it in a URL or diagnostics.
-export function privateMatch({mode,root,notice,t,release,send}) {
+export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
   const url=new URL(location.href);
   const access=url.searchParams.get('private');
   if (!access) return;
@@ -19,6 +19,17 @@ export function privateMatch({mode,root,notice,t,release,send}) {
   // invitation or overwrite the host's existing seat.
   if ((access==='play' || access==='join' || access==='watch') && room) {
     try { token=sessionStorage.getItem(storageKey()); } catch {}
+  }
+
+  // The startup screen removed the fragment before loading the map. Restore
+  // it only for the replacement navigation, before attempting admission.
+  function retryWarmup() {
+    if (role || url.searchParams.get('prewarm')==='0') return false;
+    const retry=new URL(url);
+    retry.searchParams.set('prewarm','0');
+    if (ticket) retry.hash=ticket;
+    location.replace(retry);
+    return true;
   }
 
   function retryInvite() {
@@ -50,6 +61,9 @@ export function privateMatch({mode,root,notice,t,release,send}) {
     try { sessionStorage.setItem(storageKey(),token); } catch {}
     url.searchParams.set('room',room);
     url.searchParams.set('private',watching?'watch':'play');
+    // A tab reload now has a reserved seat and a 90-second return window.
+    // Skip only the optional offscreen pass on that next navigation.
+    if (sites && role!=='host') url.searchParams.set('prewarm','0');
     history.replaceState(null,'',url);
     updateLink(packet);
   }
@@ -296,7 +310,7 @@ export function privateMatch({mode,root,notice,t,release,send}) {
     if (next==='playing') controls();
     refresh();
   }
-  return {request,retryInvite,welcome,finish,updateLink,updateSpectator,announce,toggle,state,
+  return {request,retryInvite,retryWarmup,welcome,finish,updateLink,updateSpectator,announce,toggle,state,
     get room(){return room;},get role(){return role;},get managing(){return managing;}};
 }
 

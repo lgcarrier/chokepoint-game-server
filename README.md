@@ -75,7 +75,7 @@ The Mac remains the authoritative server. Cloudflare terminates HTTPS and relays
 
 ### Hosting alongside Sites
 
-The existing Sites game remains independently playable. Leave it and its access policy in place. A second Sites page could offer a multiplayer entry point in future. Today the invitation page, protected assets and WSS endpoint need to share the guest origin. The account used to access a private Sites page is not a guest grant.
+The solo game and multiplayer each have a separate private ChatGPT Site. For the current friends-only version, see [the browser host](sites-browser/README.md). A guest needs both Site access and a room invitation. The multiplayer Site uses its own relay and an in-browser simulation. The Node deployment example below is an independent configuration for operators running their own server.
 
 For an always-on private trial, use a dedicated Node process with a matching game build. This example uses a placeholder hostname and assumes the server and official game are installed as sibling directories on the same machine. Keep releases immutable during a match. Stop admitting new matches and let current players finish before upgrading both checkouts together. No Cloudflare tunnel is required for this configuration.
 

@@ -22,7 +22,7 @@ function fixture(t) {
     assert.equal(response.status,expected);
     assert.match(response.headers.get('Cache-Control'),/no-store/);
     const json=await response.json();
-    if (expected!==200 || body.op!=='x') assert.deepEqual(json,{});
+    if (expected!==200 || !['x','peek'].includes(body.op)) assert.deepEqual(json,{});
     return json;
   }
   return {DB,run,offer,claim,send,receive,end};
@@ -169,4 +169,43 @@ test('Invalid origin, content type and malformed or oversized messages cannot re
   assert.equal(calls-before,1);
   DB.prepare=()=>{throw Error('private failure');};
   await run(send,503);
+});
+
+test('An idle probe requires the current host and invitation and never mutates the lease or inboxes',async t=>{
+  const {DB,run,offer,claim,send,receive}=fixture(t);
+  let now=1_800_000_000_000;
+  t.mock.method(Date,'now',()=>now);
+  const peek={...offer,op:'peek',side:'host',ack:0};
+  await run(offer);
+  const read=()=>DB.db.prepare('SELECT * FROM wire').get();
+  const start=read();
+  now+=10_000;
+  assert.deepEqual(await run(peek),{seq:0,ack:0,data:'',connected:false});
+  assert.deepEqual(read(),start);
+  await run({...peek,key:claim.key},403);
+  await run({...peek,invite:secret()},403);
+  await run({...peek,invite:undefined},400);
+  await run({...peek,side:'peer'},400);
+  await run({...peek,ack:-1},400);
+  await run(claim);
+  await run({...send,data:'last packet'});
+  await run({...receive,data:'rejoin',ack:1});
+  const active=read();
+  now+=55_000;
+  assert.deepEqual(await run(peek),{seq:1,ack:1,data:'rejoin',connected:true});
+  assert.deepEqual(await run({...peek,ack:1}),{seq:1,ack:1,data:'',connected:true});
+  assert.deepEqual(read(),active);
+  now+=5000;
+  await run(peek,403);
+});
+
+test('Fresh-only exchanges omit duplicate bodies and retain cumulative acknowledgements',async t=>{
+  const {run,offer,claim,send,receive}=fixture(t);
+  await run(offer);
+  await run(claim);
+  await run({...send,data:'first'});
+  assert.equal((await run({...receive,freshOnly:true})).data,'first');
+  assert.equal((await run({...receive,seq:2,ack:1,freshOnly:true})).data,'');
+  assert.equal((await run({...send,seq:2,data:'second',invite:offer.invite,freshOnly:true})).ack,1);
+  assert.equal((await run({...receive,seq:3,ack:1,freshOnly:true})).data,'second');
 });

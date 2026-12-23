@@ -67,6 +67,15 @@ const claimSQL=`
     AND (peer_hash=? OR (peer_hash IS NULL AND offered>?))
   RETURNING 1 AS ok`;
 
+// An idle host can check for its first join or a reconnect without writing
+// a heartbeat or overwriting a final message. Only a matching host AND
+// current invitation can peek. Renewals still require an ordinary exchange.
+const peekSQL=`
+  SELECT peer_seq AS seq,peer_ack AS ack,
+    CASE WHEN peer_seq>? THEN peer_data ELSE '' END AS data,
+    peer_hash IS NOT NULL AS connected
+  FROM wire WHERE room=? AND role=? AND expires>? AND host_hash=? AND invite_hash=?`;
+
 // A single round trip to D1 for every active exchange. Each sender retains
 // unacknowledged packets in its latest batch. Delayed HTTP requests cannot
 // roll back data, acknowledgements or the host heartbeat. Only the host can
@@ -78,7 +87,8 @@ function exchangeSQL(ours,theirs) {
       ${ours}_ack=max(${ours}_ack,min(?,${theirs}_seq))
       ${ours==='host' ? ',expires=max(expires,?)' : ''}
     WHERE room=? AND role=? AND expires>? AND ${ours}_hash=?
-    RETURNING ${theirs}_seq AS seq,${theirs}_ack AS ack,${theirs}_data AS data,
+    RETURNING ${theirs}_seq AS seq,${theirs}_ack AS ack,
+      CASE WHEN ${theirs}_seq>? THEN ${theirs}_data ELSE '' END AS data,
       peer_hash IS NOT NULL AS connected`;
 }
 const hostSQL=exchangeSQL('host','peer'),peerSQL=exchangeSQL('peer','host');
@@ -87,8 +97,9 @@ async function exchange(db,p) {
   const {room,role,key,op,invite,side,seq,ack,data}=p;
   if (typeof room!=='string' || !roomPattern.test(room) ||
       (role!=='guest' && role!=='spectator') || !isKey(key)) return reply(400);
-  if (op!=='x' && op!=='end' && op!=='offer' && op!=='claim') return reply(400);
-  if ((op==='claim' || op==='offer' || invite!==undefined) &&
+  if (op!=='x' && op!=='peek' && op!=='end' && op!=='offer' && op!=='claim') return reply(400);
+  if (op==='peek' && (!Number.isSafeInteger(ack) || ack<0 || side!=='host')) return reply(400);
+  if ((op==='peek' || op==='claim' || op==='offer' || invite!==undefined) &&
       (!isKey(invite) || key===invite)) return reply(400);
   if (op==='x' && ((side!=='host' && side!=='peer') ||
       !Number.isSafeInteger(seq) || seq<1 || !Number.isSafeInteger(ack) || ack<0 ||
@@ -106,6 +117,8 @@ async function exchange(db,p) {
   } else if (op==='claim') {
     result=await db.prepare(claimSQL).bind(hash,room,role,now,ticket,hash,hash,
       now-invitationLifetime).first();
+  } else if (op==='peek') {
+    result=await db.prepare(peekSQL).bind(ack,room,role,now,hash,ticket).first();
   } else if (op==='end') {
     result=await db.prepare(`DELETE FROM wire WHERE room=? AND role=? AND host_hash=?
       AND (? IS NULL OR invite_hash=?) RETURNING 1 AS ok`)
@@ -120,9 +133,11 @@ async function exchange(db,p) {
       sql=sql.replace('RETURNING','AND invite_hash=? RETURNING');
       params.push(ticket);
     }
+    // Older clients expect the latest payload even when already received.
+    params.push(p.freshOnly===true ? ack : -1);
     result=await db.prepare(sql).bind(...params).first();
-    if (result) return reply(200,{...result,connected:!!result.connected});
   }
+  if (result && (op==='x' || op==='peek')) return reply(200,{...result,connected:!!result.connected});
   return reply(result ? 200 : 403);
 }
 

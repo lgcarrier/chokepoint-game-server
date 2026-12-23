@@ -31,7 +31,7 @@ scripts('/engine/simulation',`
   round-bots round sounds
 `);
 scripts('/engine/sprites','actors atlas c4 carrier controller gear operator visitor');
-allow('/local','client.css client.js private.css private.js reconciliation.js view.js observer.js');
+allow('/local','client.css client.js connection.js private.css private.js reconciliation.js view.js observer.js');
 
 // The standard boot imports mods.js and its shared kit definitions. Several
 // renderer modules reuse art helpers housed under other official maps.
