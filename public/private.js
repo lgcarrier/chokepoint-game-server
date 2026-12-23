@@ -6,15 +6,22 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
   if (!access) return;
   let room=url.searchParams.get('room');
   const watching=access==='watch' || access==='viewer';
+  // Custom seat numbers are public routing hints. Only the invitation
+  // secret or an existing seat token can authorize the selected player.
+  const seatNumber=sites && !watching ? url.searchParams.get('slot') : null;
+  const slot=seatNumber===null ? undefined : Number(seatNumber);
+  const route=slot===undefined ? {} : {slot};
+  let format,players=[];
+  const tickets=new Map();
   let ticket=(access==='join' || access==='watch') ? url.hash.slice(1) : '';
   url.hash='';
   history.replaceState(null,'',url);
   const remoteGuest=access==='guest' || access==='viewer';
   const internet=document.querySelector('meta[name="chokepoint-invitations"]')?.content;
   const local=!internet && location.hostname==='127.0.0.1';
-  const storageKey=()=>(watching?'chokepoint.watch.':'chokepoint.seat.')+room;
+  const storageKey=()=>(watching?'chokepoint.watch.':'chokepoint.seat.')+room+(slot===undefined?'':'.'+slot);
   let token,role,expiry=0,peer,connection,managing=false;
-  let loading=false,confirmUntil=0,peerDeadline=0;
+  let loading=false,linkFailed=false,confirmUntil=0,peerDeadline=0;
   // Opening one's own link in the same tab must not consume the guest
   // invitation or overwrite the host's existing seat.
   if ((access==='play' || access==='join' || access==='watch') && room) {
@@ -40,13 +47,14 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
 
   function request() {
     if (remoteGuest) return {type:'guest',room};
-    if (token) return {type:'resume',room,token};
+    if (seatNumber!==null && !/^[1-9]$/.test(seatNumber))return;
+    if (token) return {type:'resume',room,token,...route};
     if (access==='host' && !room) {
       const fair=mode==='versus' && url.searchParams.get('fair')==='1';
       return fair ? {type:'create',mode,fairPlay:true} : {type:'create',mode};
     }
     if ((access==='join' || access==='watch') && room && /^[\w-]{43}$/.test(ticket))
-      return {type:watching?'watch':'join',room,invite:ticket};
+      return {type:watching?'watch':'join',room,invite:ticket,...route};
   }
 
   function welcome(packet) {
@@ -55,6 +63,12 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
     room=packet.room;
     token=packet.token;
     role=packet.role;
+    format=packet.format;
+    if (format && role==='guest' && packet.slot!==slot)throw Error('Unexpected player slot');
+    if (format && role==='host'){
+      tickets.clear();
+      for(const item of packet.invites)remember(item);
+    }
     if (watching!==(role==='spectator')) throw Error('Unexpected invitation role');
     if (remoteGuest) return;
     if (role==='host') updateSpectator(packet.spectator);
@@ -74,6 +88,7 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
         if (sessionStorage.getItem(storageKey())===token) sessionStorage.removeItem(storageKey());
       } catch {}
     }
+    tickets.clear();
     ticket=token=undefined;
     updateLink({});
     updateSpectator();
@@ -87,6 +102,7 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
   panel.hidden=true;
   panel.innerHTML=`
     <section id="private-invite" hidden>
+      <label id="slot-picker" hidden>${t('Open seat','Place libre')}<select id="invite-slot"></select></label>
       <div class="invitation-row">
         <input id="invite-link" readonly spellcheck="false" aria-label="${t('Single-use invitation','Invitation à usage unique')}">
         <button id="copy-invite" type="button">${t('Copy link','Copier le lien')}</button>
@@ -137,6 +153,8 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
   back.textContent=t('Private matches','Parties privées');
   back.hidden=true;
   notice.append(back);
+  const picker=byId('invite-slot');
+  picker.onchange=selectPlayer;
   const copyLabel=t('Copy link','Copier le lien');
   function copyControl(button,input) {
     let timer;
@@ -163,7 +181,8 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
   const resetCopy=copyControl(copy,field);
   const watchField=byId('spectator-link');
   const resetWatchCopy=copyControl(byId('copy-spectator'),watchField);
-  const makeLink=(path,secret)=>(internet || location.origin)+'/'+path+'/'+mode+'/'+room+'#'+secret;
+  const makeLink=(path,secret,number)=>(internet || location.origin)+'/'+path+'/'+mode+'/'+room+
+    (number===undefined?'':'?slot='+number)+'#'+secret;
   const qr=byId('spectator-qr');
   const image=qr.querySelector('canvas');
   function showWatchCode(link) {
@@ -190,12 +209,13 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
       image.width=image.height=0;
     }
   }
-  let watchStatus,watchUntil;
+  let watchStatus,watchUntil,watchFailed;
   byId('invite-spectator').onclick=()=>send({type:'inviteSpectator'});
   byId('revoke-spectator').onclick=()=>send({type:'revokeSpectator'});
   function updateSpectator(info) {
     resetWatchCopy();
     watchStatus=info?.status;
+    watchFailed=!!info?.failed;
     watchUntil=performance.now()+(info?.expiresInMs || 0);
     watchField.value=info?.invite ? makeLink('watch',info.invite) : '';
     showWatchCode(watchField.value);
@@ -209,14 +229,52 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
   function watchLabel() {
     if (!watchStatus) return;
     const label={
-      off:'', invited:t('Single use','Usage unique'), loading:t('Connecting','Connexion'),
+      off:watchFailed ? t('Link unavailable. Try again.','Lien indisponible. Réessayez.') : '', invited:t('Single use','Usage unique'), loading:t('Connecting','Connexion'),
       connected:t('Watching live','En direct'), reserved:t('Reconnecting','Reconnexion')
     }[watchStatus];
     const seconds=Math.max(0,Math.ceil((watchUntil-performance.now())/1000));
     byId('spectator-status').textContent=label+(watchStatus==='connected' || watchStatus==='off' ? '' :
       ' · '+(watchStatus==='invited' ? t('Expires in ','Expire dans ') : '')+countdown(seconds));
   }
-  byId('renew-invite').onclick=()=>send({type:'invite'});
+  // Use one selector and one copy action for the current open seat.
+  // Never reconstruct other players' links from a public lobby message.
+  function remember(item) {
+    tickets.set(item.slot,{...item,until:performance.now()+item.expiresInMs});
+  }
+  function newInvite(item) {
+    if(!format || role!=='host' || !players.some(p=>p.slot===item.slot && !p.connected && !p.reserveMs))return;
+    remember(item);
+    if(Number(picker.value)===item.slot)selectPlayer();
+  }
+  function selectPlayer(){
+    const entry=tickets.get(Number(picker.value));
+    const left=entry?.until-performance.now();
+    updateLink(left>0?{...entry,expiresInMs:left}:{failed:entry?.failed});
+  }
+  function roster(packet){
+    if(!format || role!=='host')return;
+    players=packet.players;
+    const previous=picker.value;
+    const open=players.filter(p=>p.slot && !p.connected && !p.reserveMs);
+    for(const p of players)if(p.connected || p.reserveMs)tickets.delete(p.slot);
+    picker.replaceChildren(...open.map(p=>{
+      const label=p.team+' · '+t('Seat ','Place ')+(1+Number(p.seat.slice(4)));
+      return new Option(label,String(p.slot));
+    }));
+    if(open.some(p=>String(p.slot)===previous))picker.value=previous;
+    byId('slot-picker').hidden=false;
+    invite.hidden=!open.length;
+    if(picker.value!==previous || !field.value)selectPlayer();
+    controls();
+  }
+  byId('renew-invite').onclick=()=>{
+    if(!format)return send({type:'invite'});
+    if(picker.value){
+      tickets.delete(Number(picker.value));
+      updateLink({loading:true});
+      send({type:'invite',slot:Number(picker.value)});
+    }
+  };
   byId('dismiss-private').onclick=dismiss;
   cancel.onclick=()=>{
     if (connection==='playing' && performance.now()>confirmUntil) {
@@ -227,7 +285,8 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
   function updateLink(packet) {
     resetCopy();
     loading=!!packet.loading;
-    field.value=packet.invite ? makeLink('invite',packet.invite) : '';
+    linkFailed=!!packet.failed;
+    field.value=packet.invite ? makeLink('invite',packet.invite,packet.slot) : '';
     expiry=packet.invite ? performance.now()+packet.expiresInMs : 0;
     if (local && field.value) guest.href=field.value;
     else guest.removeAttribute('href');
@@ -244,10 +303,12 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
     field.parentElement.hidden=copy.disabled;
     guest.hidden=!local || copy.disabled;
     const reserved=connection==='waiting' && peerDeadline>performance.now();
-    byId('renew-invite').disabled=reserved;
+    byId('renew-invite').disabled=reserved || (format && loading);
     status.textContent=reserved ?
       t('Guest reconnecting','Reconnexion de l’invité')+' · '+Math.ceil((peerDeadline-performance.now())/1000)+' s' :
+      format && loading ? t('Creating link…','Création du lien…') :
       loading ? t('Guest loading Frimas…','Chargement de Frimas chez l’invité…') :
+      linkFailed ? t('Link unavailable. Try again.','Lien indisponible. Réessayez.') :
       copy.disabled ? t('Generate a fresh invitation.','Créez une nouvelle invitation.') :
       (local ? t('This device only','Cet appareil seulement') : t('Single use','Usage unique'))+' · '+
       t('Expires in ','Expire dans ')+time;
@@ -270,12 +331,25 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
     if (document.pointerLockElement) document.exitPointerLock();
     notice.hidden=false;
     panel.hidden=false;
-    if (peer===0 && !field.value && !loading) send({type:'invite'});
+    if (!format && peer===0 && !field.value && !loading) send({type:'invite'});
     controls();
   }
   menu.onclick=toggle;
   function controls() {
     if (role!=='host' || connection!=='playing') return;
+    if(format){
+      const count=players.filter(p=>p.connected).length;
+      const reconnecting=players.filter(p=>p.reserveMs>0).length;
+      const title=t('Private match','Partie privée');
+      menu.textContent='I · '+title;
+      if(!managing)return;
+      notice.querySelector('strong').textContent=title;
+      notice.querySelector('span').textContent=count+'/'+players.length+' '+t('connected','en ligne')+
+        (reconnecting?' · '+reconnecting+' '+t('reconnecting','en reconnexion'):'');
+      invite.hidden=!picker.value;
+      refresh();
+      return;
+    }
     const available=peer===0;
     const title=available ? t('Invite a replacement','Inviter un remplaçant') : t('Private match','Partie privée');
     menu.textContent='I · '+title;
@@ -288,6 +362,7 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
     refresh();
   }
   function state(packet) {
+    if(format)return;
     const changed=peer!==packet.peerReserveMs;
     peer=packet.peerReserveMs;
     peerDeadline=performance.now()+(peer || 0);
@@ -304,13 +379,13 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
     const host=role==='host';
     menu.hidden=!host || next!=='playing';
     panel.hidden=!host || next!=='waiting';
-    invite.hidden=panel.hidden;
+    invite.hidden=panel.hidden || (format && !picker.value);
     byId('dismiss-private').hidden=next!=='playing';
     back.hidden=remoteGuest || !['ended','error','closed'].includes(next);
     if (next==='playing') controls();
     refresh();
   }
-  return {request,retryInvite,retryWarmup,welcome,finish,updateLink,updateSpectator,announce,toggle,state,
+  return {request,retryInvite,retryWarmup,welcome,finish,updateLink,newInvite,roster,updateSpectator,announce,toggle,state,
     get room(){return room;},get role(){return role;},get managing(){return managing;}};
 }
 

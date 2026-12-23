@@ -2,7 +2,7 @@
 
 The private multiplayer Site uses this mode for games between friends. The host runs the official Frimas simulation and the server's private room logic inside a dedicated Web Worker. Each match has its own worker. The host can inspect or change its local execution, including any hidden game state. Use the separate Node service for a match that must survive a host tab closing, device sleep or browser throttling.
 
-## Private rooms
+## Co-op and versus presets
 
 1. In the multiplayer launcher choose co-op or versus, enter an optional nickname and select OPS (defend) or MRC (attack). The host can enable **Sites relay only** in Connection options to prevent direct connections for both the guest and spectator. This can add substantial latency. Limited visibility in versus disables spectator invitations.
 2. Share the player link with one friend who already has Site access. The guest can edit their nickname and change sides. Co-op keeps both players together. Versus swaps their sides. A side change clears both confirmations.
@@ -10,6 +10,18 @@ The private multiplayer Site uses this mode for games between friends. The host 
 4. After a completed match the same two players can select Play again within ten minutes. The room retains its spectator, seats, roles and names. Scores, input, prediction and the simulation reset on restart. Ending the room manually closes it for everyone.
 
 Only the Sites adapter opts into the lobby. Its create packet sets `lobby:true` and can include `team` and `name`. The Worker assigns both seats and accepts only a player's own changes via `{type:'lobby',name?,team?,ready?}`. The client renders confirmed lobby messages. Never start a game or assign a team using a client timer. Both the browser Worker and the Node server still accept the original two-seat flow without the flag.
+
+## Phase 11 custom teams
+
+Select **Custom teams**, pick 1–5 starting operators per side and choose the host team. With bot fill off, a full 5v5 needs a host and nine guests, all ready. With bot fill on, a host can start alone. Everyone present must confirm readiness. Any unoccupied seats within the chosen sizes are scripted bots. Joining during play takes over the current actor, including health and inventory. A fallen actor returns next round. An occupied seat stays reserved for 90 seconds after disconnect in either mode.
+
+Choose an open seat and send its single-use link to the intended player. Use **I** during play. Generating a new link replaces only that seat's invitation. A separate spectator link is available unless limited visibility is selected. Invitations do not grant Site access. Use different tabs for different seats and come back in the original tab to resume.
+
+The Sites bridge sends `{type:'create',mode:'versus',lobby:true,team:'OPS',format:{ops:2,mrc:5,bots:false}}`. Slot 0 is the host. Each subsequent slot maps to a fixed actor on the selected roster. The guest channel opens with `{type:'open',id,role:'guest',slot}`. The number on join and resume must match the mailbox. Only the host receives the array of one-use invitations. The fragment carries the secret and the query string carries only the public slot. A spectator has a separate channel and sends no slot.
+
+Each player has one independent connection to the host. The existing D1 room/role key distinguishes `guest1` through `guest9`, the preset `guest` and the separate `spectator`. Direct peers negotiate compression for custom guest snapshots. Control traffic and admission credentials stay outside those compressed batches. A guest may fall back to Sites while the others stay Direct. A failed replacement offer can be retried from the selector. It cannot block the host's simulation updates. An overloaded host queue disconnects only that session and keeps its mailbox available for reconnect. The host HUD shows connection counts, with the highest active guest round trip as the timing reading. Per-player route details are in the lobby.
+
+There are no external STUN or TURN servers. Some network pairs will need the Sites relay. The host's upload, CPU and ability to keep the tab running still matter. Measure the actual guests' F2 readings on the target networks before making a playability claim.
 
 ## Phase 10 network behaviour
 
@@ -68,7 +80,12 @@ CHOKEPOINT_DIRECT=1 node sites-browser/integration.mjs --mode coop
 CHOKEPOINT_RELAY_ONLY=1 node sites-browser/integration.mjs --mode versus
 node sites-browser/spectator.mjs
 node sites-browser/warmup.mjs
+node sites-browser/phase11.mjs
+CHOKEPOINT_ONE_WAY_MS=40 node sites-browser/phase11.mjs
+node sites-browser/phase11-ui.mjs
 ```
+
+The scale test runs ten isolated Chromium players and a spectator with the actual Workers and transports, without rendering ten maps. It verifies movement and fire, nine Direct guests, a disconnect, bot takeover, a mixed Direct/Sites return and shutdown. Set `CHOKEPOINT_ONE_WAY_MS` to inject a fixed send delay on both ends of each WebRTC link and on each leg of the Sites preview mailbox. This does not simulate congestion or bandwidth limits. The UI test renders full Frimas clients, checks a nine-link lobby, 1v1 play and reload, 1v5 drop-in, and a narrow French setup screen. Its screenshots mask invitation fields and QR codes. These are loopback checks. They cannot measure Internet NAT traversal or ten players' frame rates.
 
 The first browser integration case requires direct WebRTC on loopback and interrupts it to verify automatic fallback and direct restoration. The second selects Sites relay only, checks that neither browser creates a peer connection, and takes the guest offline for 15 seconds to check bot takeover and recovery. Set CHOKEPOINT_WIRE_DELAY_MS to change the default 35 ms delay added on each leg of a mailbox request. Both use isolated profiles, test shooting and movement with eight bots and check a guest reload and host cancellation. The spectator test emulates a mobile viewer. The warmup test forces a guest graphics fence failure and checks admission with the original invitation. Avoid recording or tracing admission screens.
 

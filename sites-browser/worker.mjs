@@ -11,12 +11,14 @@ const emit=(id,packet)=>postMessage({type:'message',id,packet});
 const notifyClosed=id=>postMessage({type:'close',id});
 const now=()=>performance.now();
 
-function open(id,role) {
+function open(id,role,slot) {
   if (peers.has(id)) return; // A duplicate must not replace a live channel.
-  if (peers.size>=12 || !opening.has(role)) {
+  if (peers.size>=12 || !opening.has(role) ||
+      (slot!==undefined && (role!=='guest' || !Number.isInteger(slot) || slot<1 || slot>9))) {
     emit(id,{type:'error',code:peers.size>=12?'capacity':'forbidden'});
     return notifyClosed(id);
   }
+  const binding=slot===undefined ? role : role+slot;
   let session,started=now(),count=0,errors=0;
   const timeout=setTimeout(()=>close(),5000);
   function close(notify=true) {
@@ -34,7 +36,7 @@ function open(id,role) {
     send(packet) {
       if (packet.type==='welcome') {
         if (packet.role!==role) throw Error('Unexpected admission role');
-        reservations.set(role,{room:packet.room,token:packet.token});
+        reservations.set(binding,{room:packet.room,token:packet.token});
       }
       // Match JSON-over-WebSocket semantics. Snapshots can include mutable
       // Vector3 instances and optional fields with undefined values.
@@ -59,9 +61,12 @@ function open(id,role) {
       return reject('versionMismatch');
     delete packet.protocol;
     delete packet.build;
+    // Slot identity comes from the host's mailbox. A guest cannot
+    // present a different invitation or seat token over this channel.
+    if (packet.slot!==slot) return reject('invalidJoin');
     if (packet.type==='resume') {
       // A valid seat token still cannot turn a viewer channel into a player.
-      const prior=reservations.get(role);
+      const prior=reservations.get(binding);
       if (!prior || packet.token!==prior.token || packet.room!==prior.room) return reject('invalidToken');
     } else if (packet.type!==opening.get(role)) return reject('forbidden');
     const result=rooms.connect(client,packet);
@@ -75,7 +80,7 @@ function open(id,role) {
 self.onmessage=({data})=>{
   if (!data || typeof data.id!=='string' || !data.id || data.id.length>256) return;
   const {type,id}=data;
-  if (type==='open') open(id,data.role);
+  if (type==='open') open(id,data.role,data.slot);
   else if (type==='message') peers.get(id)?.message(data.packet);
   else if (type==='close') peers.get(id)?.close(false);
 };

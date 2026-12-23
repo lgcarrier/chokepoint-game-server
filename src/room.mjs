@@ -130,19 +130,40 @@ function nickname(value) {
   return Array.from(plain).slice(0,18).join('').trim();
 }
 
-export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
+export function validFormat(value) {
+  const size=n=>Number.isInteger(n) && n>=1 && n<=5;
+  return !!value && typeof value==='object' && !Array.isArray(value) &&
+    Object.keys(value).length===3 && ['ops','mrc','bots'].every(k=>Object.hasOwn(value,k)) &&
+    size(value.ops) && size(value.mrc) && typeof value.bots==='boolean';
+}
+
+// Slot numbers are stable invitation addresses. Actor IDs are numbered
+// within each team, including when the host chooses the smaller side.
+function customRoster(hostTeam,sizes) {
+  const ids=[];
+  for (let i=0;i<Math.max(sizes.OPS,sizes.MRC);i++) {
+    for (const team of [hostTeam,otherTeam(hostTeam)]) if (i<sizes[team]) ids.push(team+'-'+i);
+  }
+  return ids;
+}
+
+export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000,fairPlay=false}={}) {
   const restricted=mode==='versus' && fairPlay===true;
-  const seats=modes.get(mode).map((id,index)=>({
+  const format=lobby?.format;
+  if (format!==undefined && (mode!=='versus' || !validFormat(format))) throw RangeError('Invalid match format');
+  const teamSizes=format && {OPS:format.ops,MRC:format.mrc};
+  const roster=format ? customRoster(lobby.team ?? 'OPS',teamSizes) : modes.get(mode);
+  const seats=roster.map((id,index)=>({
     id,index,role:index===0?'host':'guest',name:'',ready:false,
   }));
   if (lobby) {
     seats[0].name=nickname(lobby.name ?? '');
-    assignTeams(lobby.team ?? 'OPS');
+    if (!format) assignTeams(lobby.team ?? 'OPS');
   }
   let status='waiting', deadline, observer;
   let match=1, startsAt, seconds=0;
   let timing,journal,game,alternate;
-  resetSimulation();
+  resetSimulation(true);
 
   function assignTeams(hostTeam) {
     for (const seat of seats) {
@@ -150,12 +171,15 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
       seat.id=team+'-'+seat.index;
     }
   }
-  function resetSimulation() {
+  function resetSimulation(setup=false) {
     timing=createTiming();
     journal=createJournal();
-    const humans=seats.map(s=>s.id);
-    game=createFrimasSimulation({seed,humans,maxRewindTicks:MAX_REWIND_TICKS,onEquipment:journal.onEquipment});
+    // Keep the full starting budget for people arriving during setup.
+    // Actual bot substitutes buy at tick zero when the match starts.
+    const humans=seats.filter(s=>!format || setup || s.client).map(s=>s.id);
+    game=createFrimasSimulation({seed,humans,teamSizes,maxRewindTicks:MAX_REWIND_TICKS,onEquipment:journal.onEquipment});
     if (!game.movementState || !MAX_REWIND_TICKS) throw Error('Rebuild chokepoint-game with Phase 4 support');
+    if (format && setup) for (const s of seats) if (s.index!==0) game.setController(s.id,'bot');
     journal.drain(game);
   }
   function resetControls(seat) {
@@ -167,11 +191,16 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
   }
   function lobbyState() {
     const stage=startsAt!==undefined ? 'countdown' : status==='waiting' ? 'setup' : status;
+    // At halftime the actor changes sides, but its seat and reconnect
+    // token don't change. A rematch always uses the opening assignment.
+    const playing=format && status==='playing';
     const players=seats.map(s=>({
-      role:s.role,name:s.name,team:s.id.slice(0,3),seat:s.id,ready:s.ready,
-      connected:!!s.client,reserveMs:reservation(s.index),
+      role:s.role,name:s.name,seat:s.id,ready:s.ready,
+      team:playing ? game.state.players.find(p=>p.id===s.id).team : s.id.slice(0,3),
+      connected:!!s.client,reserveMs:reservation(s.index),...(format && {slot:s.index}),
     }));
-    return {type:'lobby',stage,match,seconds,players,...(status==='ended' && {score:game.state.score})};
+    return {type:'lobby',stage,match,seconds,players,...(format && {format}),
+      ...(status==='ended' && {score:game.state.score})};
   }
   function cancelCountdown() {
     for (const seat of seats) seat.ready=false;
@@ -182,7 +211,7 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
     if (!lobby || Object.keys(packet).length<2 ||
         Object.keys(packet).some(k=>!['type','name','team','ready'].includes(k)) ||
         ('name' in packet && typeof packet.name!=='string') ||
-        ('team' in packet && !validTeam(packet.team)) ||
+        ('team' in packet && (!validTeam(packet.team) || (format && packet.team!==seat.id.slice(0,3)))) ||
         ('ready' in packet && typeof packet.ready!=='boolean')) return false;
     // No team/role assignment supplied by a peer is trusted. Each controls
     // only their own side, with their partner determined by the room mode.
@@ -206,7 +235,7 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
       cancelCountdown();
     } else if (ready!==seat.ready) {
       seat.ready=ready;
-      if (seats.every(s=>s.client && s.ready)) {
+      if (seats[0].client && seats.every(s=>s.client ? s.ready : format?.bots)) {
         seconds=3;
         startsAt=performance.now()+seconds*1000;
       }
@@ -216,13 +245,14 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
     return true;
   }
   function start(now) {
-    if (status==='ended') {
+    const rematch=status==='ended';
+    if (rematch || (format && seats.some(s=>!s.client))) {
       resetSimulation();
       // Loading the map can take several frames. Do not catch up over
       // that work and consume the new round's freeze time in a burst.
       now=Math.max(now,performance.now());
       for (const seat of seats) resetControls(seat);
-      notify({type:'restart',match:++match});
+      if (rematch) notify({type:'restart',match:++match});
     }
     alternate=undefined;
     status='playing';
@@ -258,13 +288,14 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
     if (restricted) return {error:'forbidden'};
     if (observer || (!lobby && status==='ended')) return {error:'seatBusy'};
     observer=client;
-    client.send({type:'welcome',mode,seat:null,role:'spectator',hz:TICK_RATE});
+    client.send({type:'welcome',mode,seat:null,role:'spectator',hz:TICK_RATE,...(format && {format,slot:null})});
     if (lobby) client.send(lobbyState());
     observe(journal.restore(game,TICK_RATE));
     return {leave(){ if (observer===client) observer=undefined; }};
   }
   function broadcast() {
     const events = journal.drain(game);
+    if (format && events.events.some(e=>e.type==='sideswap')) notify(lobbyState());
     for (const seat of seats) send(seat,events);
     observe(events);
   }
@@ -281,17 +312,24 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
   }
   function join(client,token,slot) {
     const now = performance.now();
-    const seat = token!==undefined ?
-      seats.find(s=>!s.client && s.token===token && s.expires>now) :
-      seats.find((s,i)=>(slot===undefined || slot===i) && available(s,now));
+    const seat=seats.find(s=>(slot===s.index || (!format && slot===undefined)) &&
+      (token!==undefined ? !s.client && s.token===token && s.expires>now : available(s,now)));
     if (!seat || (!lobby && status==='ended')) return {error:token!==undefined ? 'invalidToken' : 'full'};
-    if (status==='playing') game.setController(seat.id,'human');
+    if (status==='playing' || (format && status==='waiting')) game.setController(seat.id,'human');
+    // A player filling an empty slot must get their own ready vote before
+    // the countdown can finish. Existing players keep their votes.
+    if (format && startsAt!==undefined) {
+      startsAt=undefined;
+      seconds=0;
+    }
     resetControls(seat);
-    if (!token && seat.index===1) seat.name='';
-    Object.assign(seat,{client,token:randomUUID(),expires:Infinity});
-    client.send({type:'welcome',mode,seat:seat.id,...(lobby && {role:seat.role}),token:seat.token,hz:TICK_RATE,...(restricted && {fairPlay:true})});
+    if (!token && seat.index!==0) seat.name='';
+    Object.assign(seat,{client,token:randomUUID(),expires:Infinity,ready:false});
+    client.send({type:'welcome',mode,seat:seat.id,...(lobby && {role:seat.role}),token:seat.token,hz:TICK_RATE,
+      ...(format && {format,slot:seat.index}),...(restricted && {fairPlay:true})});
     if (lobby) notify(lobbyState());
     if (!lobby && status==='waiting' && seats.every(s=>s.client)) start(now);
+    else if (format && status==='waiting') broadcast();
     // A bot-controlled seat cannot be reactivated after matchEnd. The
     // rematch lobby supplies the score until the fresh game is created.
     else if (status!=='ended' || !restricted || game.state.players.find(p=>p.id===seat.id).human)
@@ -313,10 +351,11 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
         seat.held=null;
         seat.heldTicks=0;
         seat.expires=performance.now()+reserveMs;
-        if (status==='playing') game.setController(seat.id,'bot');
+        if (status==='playing' || (format && status==='waiting')) game.setController(seat.id,'bot');
         if (lobby) {
           cancelCountdown();
           notify(lobbyState());
+          if (format && status==='waiting') broadcast();
         }
       },
     };
@@ -326,13 +365,15 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
   // clock to the number of clients, the snapshot cadence or incoming traffic.
   function advance(now) {
     if (lobby) {
+      let released=false;
       for (const seat of seats) {
         if (seat.token && available(seat,now)) {
           seat.token=undefined;
           seat.name='';
-          notify(lobbyState());
+          released=true;
         }
       }
+      if (released) notify(lobbyState());
       if (startsAt!==undefined) {
         const remaining=Math.ceil((startsAt-now)/1000);
         if (remaining<=0) start(now);
@@ -366,8 +407,8 @@ export function createRoom(mode,{reserveMs=30_000,fairPlay=false,lobby}={}) {
   function expired(now) {
     return seats.every(s=>!s.client && ((!lobby && status==='ended') || !s.token || now>=s.expires));
   }
-  function hasActiveToken(token) {
-    return seats.some(s=>s.client && s.token===token);
+  function hasActiveToken(token,slot) {
+    return seats.some(s=>s.client && s.token===token && (slot===undefined || slot===s.index));
   }
   return {join,watch,advance,expired,reservation,hasActiveToken,get status(){ return status; }};
 }

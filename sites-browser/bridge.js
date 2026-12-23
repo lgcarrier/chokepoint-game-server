@@ -39,6 +39,15 @@ const COMPACT=1, DEFLATE=2, RTC=4, PULSE=8;
 const capabilities=allowDirect=>COMPACT |
   (globalThis.CompressionStream && globalThis.DecompressionStream ? DEFLATE : 0) |
   (allowDirect ? RTC|PULSE : 0);
+// The numbered mailbox is explicit even for slot 1. Legacy two-person
+// games keep their unnumbered guest channel. The application role is
+// always guest, distinct from the per-seat wire key.
+const validSlot=value=>Number.isInteger(value) && value>=1 && value<=9;
+function playerKey(slot){
+  if(slot===undefined)return 'guest';
+  if(!validSlot(slot))throw RangeError('Invalid player slot');
+  return 'guest'+slot;
+}
 const admission=new Set(['join','watch','resume','welcome']);
 const compressible=new Set(['state','cues','input','pong']);
 const batchLimit=45_000;
@@ -138,7 +147,7 @@ export class Channel {
     this.lastDispatch=-Infinity;
     this.failures=0;this.retryRelayAt=0;
     this.stats={relayUnavailable:false,relayRequests:0,relayBytes:0,relayFailures:0,relayProbes:0,
-      directDrops:0,directReconnects:0,coalescedStates:0,coalescedInputs:0};
+      directBytes:0,directDrops:0,directReconnects:0,coalescedStates:0,coalescedInputs:0};
     this.crypt=crypto.subtle.importKey('raw',un64(invite),'AES-GCM',false,['encrypt','decrypt']);
   }
   start(){
@@ -178,10 +187,10 @@ export class Channel {
   params(iv,side,n) {
     return {name:'AES-GCM',iv,additionalData:encode.encode([this.meta.room,this.meta.role,side,n].join('/'))};
   }
-  async seal(seq,packets,relay=false) {
+  async seal(seq,packets,compress=false) {
     const iv=crypto.getRandomValues(new Uint8Array(12));
     let data=encode.encode(JSON.stringify(packets));
-    if(relay && data.length>=1024 && (this.features & DEFLATE) &&
+    if(compress && data.length>=1024 && (this.features & DEFLATE) &&
        packets.every(([, ,p])=>compressible.has(p?.type))){
       try {
         const compressed=await transform(data,new CompressionStream('deflate'));
@@ -234,7 +243,15 @@ export class Channel {
         this.pending.splice(i,1);sum-=item.size;
       }else i++;
     }
-    if(sum>batchLimit || this.pending.length>128)return this.stop(true);
+    if(sum>batchLimit || this.pending.length>128){
+      if(!this.host)return this.stop(true);
+      // During a firefight the unacknowledged journal can fill before the
+      // silence timeout. Close this session, preserving its resume mailbox.
+      this.pending=[];
+      this.silent=true;
+      this.onlost(false);
+      return;
+    }
     if(packet?.type==='state')this.playing=packet.status==='playing';
     const input=packet?.type==='input';
     const edge=input && changed(this.previousInput,packet.input);
@@ -403,7 +420,7 @@ export class Channel {
     // With no new aim or action, a guest can skip a redundant poll.
     // Presses and releases still wake the channel in send().
     const cadence=this.host ? 50 : now<this.trackingUntil ? 48 : 72;
-    const interval=fast ? 200 : idle ? (this.connected?260:480) :
+    const interval=fast ? 200 : idle ? (this.connected?260:this.slot?1200:480) :
       this.playing ? cadence : fresh ? 110 : 420;
     this.next=now+interval;
     this.lastDispatch=now;
@@ -420,7 +437,9 @@ export class Channel {
         const seq=++this.seq;
         const list=this.batch(seq);
         if(io)batch=list;
-        const data=!io && list.length?await this.seal(seq,list,!fast):'';
+        // Nine individualized views share the host's upstream. Use the
+        // negotiated gameplay codec on Direct for custom rosters too.
+        const data=!io && list.length?await this.seal(seq,list,!fast || !!this.slot):'';
         if(this.dead)return;
         const time=performance.now();
         const ping=!!this.peerId && (!this.sample || time-this.sample.time>2500) &&
@@ -428,7 +447,9 @@ export class Channel {
         if(ping)this.sample={seq,time};
         if(fast && fast===this.direct){
           try{
-            fast.send(JSON.stringify({seq,ack,data,ping}));
+            const wire=JSON.stringify({seq,ack,data,ping});
+            fast.send(wire);
+            this.stats.directBytes+=wire.length;
             // Keep D1 fresh enough for reloads even on a direct link.
             if(now-this.lastLease<10_000 || now<this.leaseRetryAt || this.count>1)return;
           }catch{this.disconnectRTC(true)}
@@ -496,11 +517,30 @@ export class BrowserRoom {
     this.allowDirect=allowDirect;this.rtc=rtc;
     this.worker=new Worker('/local/frimas-worker.js');
     this.worker.onerror=()=>socket.reject('workerFailed');
-    let chain=Promise.resolve();
+    // Only initial admission blocks the ordered stream of host packets.
+    // Subsequent mailbox writes must never stall local state or input ACKs.
+    let admission=Promise.resolve();
+    const offers=new Map();
     this.worker.onmessage=({data})=>{
       if(data.type==='ready')return socket.opened();
       if(data.id==='host'){
-        chain=chain.then(()=>this.local(data)).catch(()=>socket.reject('relayUnavailable'));
+        const packet=data.packet;
+        if(packet?.type==='invite' || packet?.type==='spectator'){
+          const key=packet.type==='spectator'?'spectator':playerKey(packet.slot);
+          const task=(offers.get(key)??admission).then(()=>{
+            if(!this.ended)return this.local(data);
+          }).catch(()=>{
+            if(this.ended)return;
+            // Don't publish an unregistered secret. The host can retry
+            // just this seat without kicking anyone else out of the room.
+            socket.deliver(packet.type==='spectator'?
+              {type:'spectator',status:'off',failed:true}:
+              {type:'invite',slot:packet.slot,failed:true});
+          }).finally(()=>{if(offers.get(key)===task)offers.delete(key)});
+          offers.set(key,task);
+        }else{
+          admission=admission.then(()=>this.local(data)).catch(()=>socket.reject('relayUnavailable'));
+        }
         return;
       }
       for (const ch of this.channels.values()) if(ch.workerId===data.id){
@@ -513,13 +553,18 @@ export class BrowserRoom {
       }
     };
   }
-  workerSend(type,id,role,packet){this.worker.postMessage({type,id,role,packet})}
-  async offer(role,invite){
-    const prev=this.channels.get(role);
+  workerSend(type,id,role,packet,slot){this.worker.postMessage({type,id,role,packet,slot})}
+  async offer(role,invite,slot){
+    const key=role==='guest'?playerKey(slot):role;
+    const prev=this.channels.get(key);
     if (!invite || prev?.invite===invite)return;
-    prev?.stop();
-    const info={role,room:this.room,key:this.key,invite};
+    if(prev){prev.stop();this.channels.delete(key)}
+    const info={role:key,room:this.room,key:this.key,invite};
     await register({...info,op:'offer'});
+    if(this.ended){
+      void api({...info,op:'end'},true).catch(()=>{});
+      return;
+    }
     const leave=()=>{
       if(ch.workerId)this.workerSend('close',ch.workerId);
       ch.leave();
@@ -534,19 +579,28 @@ export class BrowserRoom {
         ch.pending=[]; // No stale credentials or frames after a tab reconnect.
         // Only an opaque local identifier crosses into the worker.
         ch.workerId=crypto.randomUUID();
-        this.workerSend('open',ch.workerId,role);
+        this.workerSend('open',ch.workerId,role,undefined,slot);
       }
       this.workerSend('message',ch.workerId,role,packet);
     },()=>{
       if(ch.id)ch.send(ch.id,null);
       leave();
     });
-    this.channels.set(role,ch);ch.start();
+    ch.slot=slot;
+    this.channels.set(key,ch);ch.start();
   }
   async local({type,packet}){
     if(type==='close'){this.socket.closed();return}
-    if(packet.type==='welcome')this.room=packet.room;
-    if(packet.invite && (packet.type==='welcome'||packet.type==='invite'))await this.offer('guest',packet.invite);
+    if(packet.type==='welcome'){
+      this.room=packet.room;
+      this.format=packet.format;
+      if(packet.invites)packet.invites=await Promise.all(packet.invites.map(async item=>{
+        try{await this.offer('guest',item.invite,item.slot);return item}
+        catch{return {slot:item.slot,failed:true}}
+      }));
+    }
+    if(packet.invite && (packet.type==='welcome'||packet.type==='invite'))
+      await this.offer('guest',packet.invite,packet.slot);
     const viewer=packet.type==='spectator'?packet:packet.spectator;
     if(viewer?.invite) await this.offer('spectator',viewer.invite);
     if(viewer?.status==='off')this.retire('spectator');
@@ -567,9 +621,24 @@ export class BrowserRoom {
     if(!this.room && packet.type==='create')this.workerSend('open','host','host');
     this.workerSend('message','host','host',packet);
   }
-  diagnostics(){return this.channels.get('guest')?.diagnostics()}
+  diagnostics(){
+    if(!this.format)return this.channels.get('guest')?.diagnostics();
+    const peers=[];
+    for(const ch of this.channels.values()){
+      if(ch.slot && ch.peerId)peers.push({slot:ch.slot,...ch.diagnostics()});
+    }
+    // Preserve the HUD's single-link reading using the slowest active
+    // guest. The room shows each individual path and the combined totals.
+    const slow=peers.reduce((a,b)=>!a || (b.rttMs??0)>(a.rttMs??0)?b:a,null);
+    const info={...slow,peers};
+    for(const key of ['relayBytes','relayRequests','relayFailures','directBytes'])
+      info[key]=peers.reduce((sum,p)=>sum+p[key],0);
+    return info;
+  }
   wake(){for(const ch of this.channels.values())wakeLink(ch)}
   shutdown(reason='cancelled'){
+    if(this.ended)return;
+    this.ended=true;
     this.worker.terminate();
     for(const role of this.channels.keys())this.retire(role,reason);
   }
@@ -682,12 +751,15 @@ export class MatchTransport {
   }
   async join(packet){
     const {room}=packet;
-    const role=new URL(location.href).searchParams.get('private')==='watch'?'spectator':'guest';
+    const params=new URL(location.href).searchParams;
+    const watching=params.get('private')==='watch' || params.get('private')==='viewer';
+    if(packet.slot!==undefined && (!validSlot(packet.slot) || watching))return this.reject('invalidInvite');
+    const role=watching?'spectator':playerKey(packet.slot);
     const name='frimas.channel.'+role+'.'+room;
     try {
       const saved=packet.type==='resume'?JSON.parse(sessionStorage.getItem(name)):null;
       const info=saved||{key:secret(),room,role,invite:packet.invite};
-      if(!info.invite)return this.reject('hostGone');
+      if(!info.invite || info.role!==role || info.room!==room)return this.reject('hostGone');
       if(!saved)await register({...info,op:'claim'});
       if(this.readyState!==1)return;
       sessionStorage.setItem(name,JSON.stringify(info));

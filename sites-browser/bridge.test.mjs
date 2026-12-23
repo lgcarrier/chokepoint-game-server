@@ -275,3 +275,23 @@ test('A host choosing relay only prevents RTC initiation on player and spectator
   assert.equal(socket.diagnostics().route,'Host');
   assert.equal(socket.diagnostics().peerRoute,'Sites');
 });
+
+test('bursting an offline guest queue leaves a working host channel for resume',async()=>{
+  let lost;
+  const ch=new Channel({role:'guest5',room:crypto.randomUUID(),key:secret(),invite:secret()},
+    'host',()=>{},fatal=>{
+      lost={fatal};
+      ch.send(ch.id,null);
+      ch.leave();
+      ch.id=null;
+    });
+  ch.id=ch.peerId=crypto.randomUUID();
+  const id=ch.id;
+  for(let i=0;i<150 && !lost;i++)ch.send(id,{type:'state',events:[{id:i,sound:'a'.repeat(850)}]});
+  assert.deepEqual(lost,{fatal:false});
+  assert.equal(ch.dead || false,false);
+  assert.deepEqual(ch.pending.map(p=>[p.id,p.packet]),[[id,null]]);
+  ch.send(crypto.randomUUID(),{type:'welcome'});
+  assert.equal(ch.pending.at(-1).packet.type,'welcome');
+  ch.stop();
+});

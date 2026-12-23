@@ -310,26 +310,76 @@ export function createRemoteMotion(tuckHeight) {
   return {begin,track,draw,get viewTick(){return viewTick;}};
 }
 
-export async function createView(playing,config,menuOpen) {
+// The renderer preloads ten operator objects. Its sprite, shadow and sight
+// records keep those references even when the host starts a smaller match.
+// Removing a row alone would leave a live, visible operator at its spawn.
+function hideActor(actor) {
+  Object.assign(actor,{human:false,networkHuman:false,alive:false,position:null,
+    observation:undefined,weapon:null,ammo:{},networkShot:undefined,networkEquipment:null});
+}
+
+export function createSnapshotRoster(state,remote,nickname) {
+  const pool=new Map(state.players.map(actor=>[actor.id,actor]));
+  const roster=new Map(pool);
+  // Keep controller flags separate. Otherwise the native game would
+  // treat a network actor as its own first-person controller.
+  const radarPlayers=new Map(state.players.map(actor=>[actor.id,Object.create(actor)]));
+  const radarState=Object.create(state);
+  radarState.players=Array.from(radarPlayers.values());
+  function select(players) {
+    if (players.length===state.players.length && players.every((p,i)=>p.id===state.players[i].id)) return false;
+    const ids=new Set(players.map(p=>p.id));
+    if (!ids.size || ids.size!==players.length || players.some(p=>!pool.has(p.id)))
+      throw Error('Unexpected match roster');
+    for (const [id,actor] of roster) if (!ids.has(id)) hideActor(actor);
+    roster.clear();
+    for (const id of ids) roster.set(id,pool.get(id));
+    state.players=Array.from(roster.values());
+    radarState.players=Array.from(ids,id=>radarPlayers.get(id));
+    return true;
+  }
+  function sync(snapshot,seat,received,reset) {
+    const fresh=select(snapshot.players) || reset;
+    remote.begin(snapshot.tick,received,fresh);
+    for (const player of snapshot.players) {
+      const actor = roster.get(player.id);
+      actor.name=player.human ? nickname?.(player.id) || player.id : player.id;
+      radarPlayers.get(player.id).human=player.human;
+      remote.track(actor,player.id===seat ? null : player);
+      // Scoreboard-only rows have no usable pose. Discard the last render
+      // state so a reveal can never interpolate across the hidden interval.
+      if (player.hidden) {
+        actor.team=player.team;
+        hideActor(actor);
+        continue;
+      }
+      // The game reserves its "human" flag for a native browser controller.
+      // All FPV and world actors here must follow the spectator path.
+      if (fresh || actor.weapon!==player.weapon) actor.networkShot=undefined;
+      const ammo = player.ammo ?? player.observation?.ammo ?? {[player.weapon]:{ammo:player.magazine ?? 0,reserve:0,silenced:!!player.silenced}};
+      Object.assign(actor,player,{human:false,networkHuman:player.human,ammo,
+        observation:player.observation,pitch:player.pitch ?? 0});
+    }
+    return fresh;
+  }
+  return {roster,radarPlayers,radarState,sync};
+}
+
+export async function createView(playing,config,menuOpen,nickname) {
   const game = await ready();
   const rules = await import('/engine/combat/firearms.js');
   const {createGrenadeSimulation} = await import('/engine/simulation/equipment.js');
   const {FlashbangExposure} = await import('/engine/simulation/flashbang.js');
   const effects = createEffects(game, createGrenadeSimulation, FlashbangExposure);
   const weaponView=createWeaponView(game,rules);
-  const observer=createObserver(playing,game,window.__spectator);
+  const observer=createObserver(playing,game,window.__spectator,nickname);
   const state = game.matchRounds.state;
-  const roster = new Map(state.players.map(p => [p.id, p]));
+  const remote=createRemoteMotion(window.CZ.movement.tuck);
+  const {roster,radarPlayers,radarState,sync}=createSnapshotRoster(state,remote,nickname);
   let current, local, received, interval;
-  // The renderer marks every actor as a spectator target. Keep controller
-  // flags in a separate radar view so the native team sight rules still
-  // distinguish humans from bots without driving an offline player.
   const {createTacticalRadar}=await import('/engine/radar.js');
   const feedback=window.CZ.createSpectatorFeedback(playing,game.camera);
   const match={state,config,getPlayer:id=>roster.get(id)};
-  const radarPlayers=new Map(state.players.map(actor=>[actor.id,Object.create(actor)]));
-  const radarState=Object.create(state);
-  radarState.players=Array.from(radarPlayers.values());
   const rounds={
     state:radarState,
     get human(){ return current?.status==='playing' && local?.alive ? radarPlayers.get(local.id) : null; },
@@ -348,12 +398,12 @@ export async function createView(playing,config,menuOpen) {
     crates:game.level.crates, sites:game.level.layout.sites,
   },visible,eye);
   playing.querySelector('.match-navigation').prepend(radar.element);
-  const remote=createRemoteMotion(window.CZ.movement.tuck);
   state.events = [];
 
-  function apply(snapshot, seat) {
-    const fresh = !current || current.round !== snapshot.round || snapshot.tick <= current.tick ||
-      snapshot.tick - current.tick > 15 || current.status !== snapshot.status;
+  function apply(snapshot, seat, reset=false) {
+    received=performance.now();
+    const fresh=sync(snapshot,seat,received,reset || !current || current.round!==snapshot.round ||
+      snapshot.tick<=current.tick || snapshot.tick-current.tick>15 || current.status!==snapshot.status);
     if (fresh) {
       effects.reset();
       radar.reset();
@@ -363,8 +413,6 @@ export async function createView(playing,config,menuOpen) {
       state.events.length = 0;
     }
     interval = fresh ? 0 : (snapshot.tick - current.tick) / 60;
-    received = performance.now();
-    remote.begin(snapshot.tick,received,fresh);
     current = snapshot;
     for (const key of ['phase','round','elapsed','roundElapsed','remaining','freezeRemaining','score','winner','reason']) {
       state[key] = snapshot[key];
@@ -374,24 +422,6 @@ export async function createView(playing,config,menuOpen) {
     state.drops = snapshot.drops.map(drop => state.drops.find(old => old.item === drop.item &&
       old.position.x === drop.position.x && old.position.y === drop.position.y &&
       old.position.z === drop.position.z && old.ammo?.silenced === drop.ammo?.silenced) ?? drop);
-    for (const player of snapshot.players) {
-      const actor = roster.get(player.id);
-      radarPlayers.get(player.id).human=player.human;
-      remote.track(actor,player.id===seat ? null : player);
-      // Scoreboard-only rows have no usable pose. Discard the last render
-      // state so a reveal can never interpolate across the hidden interval.
-      if (player.hidden) {
-        Object.assign(actor,{team:player.team,human:false,networkHuman:false,alive:false,position:null,
-          observation:undefined,weapon:null,ammo:{},networkShot:undefined});
-        continue;
-      }
-      // The game reserves its "human" flag for a native browser controller.
-      // All FPV and world actors here must follow the spectator path.
-      if (fresh || actor.weapon!==player.weapon) actor.networkShot=undefined;
-      const ammo = player.ammo ?? player.observation?.ammo ?? {[player.weapon]:{ammo:player.magazine ?? 0,reserve:0,silenced:!!player.silenced}};
-      Object.assign(actor,player,{human:false,networkHuman:player.human,ammo,
-        observation:player.observation,pitch:player.pitch ?? 0});
-    }
     local = roster.get(seat);
     if (seat!==null && !local) throw Error('Missing assigned seat');
     observer.sync(snapshot,local);
@@ -399,7 +429,7 @@ export async function createView(playing,config,menuOpen) {
     if (document.hidden) state.events.length = 0;
     else {
       for (const event of snapshot.events) {
-        if (event.player && roster.has(event.player) && !roster.get(event.player).position) continue;
+        if (event.player && !roster.get(event.player)?.position) continue;
         if (event.type==='damage' && event.player===seat) feedback.damage(match,event);
         if (event.type==='shot' && roster.has(event.player)) {
           roster.get(event.player).networkShot={weapon:event.weapon,time:event.time};

@@ -10,7 +10,8 @@ import { createReconciliation } from './reconciliation.js';
 const version=document.querySelector('meta[name="chokepoint-network"]')?.content;
 const protocol=7;
 const sites=!!createRoomUI;
-let roomUI;
+let roomUI,format,slot,customSeats;
+const nickname=id=>roomUI?.nickname(id);
 if (sites) {
   const lang=new URLSearchParams(location.search).get('lang');
   if (lang==='fr'||lang==='en') window.CZMapLanguage?.choose(lang);
@@ -65,7 +66,7 @@ root.innerHTML = `
 document.body.append(root);
 const el = selector => root.querySelector(selector);
 const notice = el('.local-notice'), playing = el('.local-playing');
-const feed = killFeed(el('.cp-match-corner'), player => player.id);
+const feed = killFeed(el('.cp-match-corner'), player => (player.human && nickname(player.id)) || player.id);
 const help = el('.local-help'), board = el('.cp-match-scoreboard');
 let boardKey, pointer, pinned=false, tabHeld=false;
 const look = {yaw:0,pitch:0};
@@ -128,6 +129,7 @@ function showHelp(pressed) {
 // Read-only QA diagnostics. Never publish the reconnect credential or socket.
 Object.defineProperty(window, '__localMatch', {value:Object.freeze({
   get room(){return session?.room;}, get role(){return session?.role;},
+  get slot(){return slot;}, get format(){return format && {...format};},
   get seat(){return seat;}, get tick(){return state?.tick;}, get ack(){return state?.ack;},
   get seq(){return seq;}, get status(){return state?.status;}, get connection(){return connection;},
   get state(){return structuredClone(state);},
@@ -155,7 +157,7 @@ function connectionHealth(info,gap) {
 function updateNetwork(now) {
   if (roomUI && now-routeAt>=1000 && connection==='playing') {
     routeAt=now;
-    const info=socket.diagnostics();
+    const info=socket.diagnostics() ?? {route:'Host'};
     const stalled=now-lastStateAt>1200;
     const lag=Number.isFinite(info.rttMs) ? ' '+Math.round(info.rttMs)+' ms' : '';
     write(routeLabel,stalled ? t('Waiting for update…','En attente de données…') : roomUI.pathText(info)+lag);
@@ -171,10 +173,14 @@ function updateNetwork(now) {
   const fmt=(value,digits=0)=>Number.isFinite(value) ? value.toFixed(digits) : '–';
   const gap=Math.max(0,now-lastStateAt);
   const info=socket?.diagnostics?.();
-  const rtt=info?.rttMs ?? state.latencyMs;
+  // A custom host can run entirely against bots. Its Worker turnaround
+  // is still measurable, but it has no remote RTT or packet loss.
+  const localOnly=info?.route==='Host' && !info.peerRoute;
+  const rtt=localOnly ? undefined : info?.rttMs ?? state.latencyMs;
   const delay=Number.isFinite(rtt) ? ' · '+fmt(rtt)+' ms RTT' : '';
-  const detail=info ? '\n'+t('Jitter','Gigue')+'  '+fmt(info.jitterMs)+' ms · Sites '+fmt(info.relayBytes/1024)+' KiB'+
-    '\n'+connectionHealth(info,gap).label+' · 30 s'+
+  const detail=info ? (localOnly ? '' :
+    '\n'+t('Jitter','Gigue')+'  '+fmt(info.jitterMs)+' ms · Sites '+fmt(info.relayBytes/1024)+' KiB'+
+    '\n'+connectionHealth(info,gap).label+' · 30 s')+
     (Number.isFinite(info.inputMedianMs)?'\n'+t('Input ACK','Commandes confirmées')+
       '  '+fmt(info.inputMedianMs)+' / '+fmt(info.inputP95Ms)+' ms (p50 / p95)':'')+
     (info.relayUnavailable?'\n'+t('Relay unavailable · Stay connected','Relais indisponible · Gardez la connexion'):'') : '';
@@ -274,9 +280,10 @@ function updateBoard() {
       const row=add(table,'tr');
       row.classList.toggle('eliminated',!player.alive);
       row.classList.toggle('local-self',player.id===seat);
-      const label=player.human ? roomUI?.nickname(player.id) ||
+      const label=player.human ? nickname(player.id) ||
         (player.id===seat ? t('You','Vous') : t('Player','Joueur')) : 'Bot';
-      const name=add(row,'td',label+' · '+player.id);
+      const name=add(row,'td',label);
+      add(name,'span',' · '+player.id,'local-seat');
       if (player.alive && player.id===carrier && team==='MRC') add(name,'span','C4','cp-score-c4');
       for (const stat of [player.kills,player.deaths,player.points]) add(row,'td',stat);
     }
@@ -306,11 +313,13 @@ function showHUD() {
   const alive=!!me?.alive;
   root.dataset.team = me?.team ?? 'both';
   write(el('.local-label b'),seat ?? t('Spectator','Spectateur'));
-  const replacement = state.players.filter(p=>p.human).length === 1;
+  const replacements = format ? customSeats.filter(p=>p.reserveMs>0).length :
+    Number(state.players.filter(p=>p.human).length===1);
   const grace = state.peerReserveMs>0 ? ' '+Math.ceil(state.peerReserveMs/1000)+' s' : '';
   write(el('.local-label span'),(me ? me.team+' · ' : '')+t('Round ','Manche ')+round +
     (state.fairPlay ? t(' · Limited visibility',' · Visibilité limitée') : '')+
-    (replacement ? t(' · Bot substitute',' · Robot remplaçant')+grace : ''));
+    (replacements>1 ? ' · '+replacements+t(' bot substitutes',' robots remplaçants') :
+      replacements ? t(' · Bot substitute',' · Robot remplaçant')+grace : ''));
   write(el('.match-team-score'),'OPS '+score.OPS);
   write(el('.match-team-score:last-child'),score.MRC+' MRC');
   write(el('.match-clock'),(planted ? 'C4 ' : '')+time);
@@ -543,6 +552,11 @@ document.addEventListener('visibilitychange',()=>{
 if (sites) window.addEventListener('online',()=>socket?.wake?.());
 
 function snapshot(packet) {
+  // Setup edits can legitimately share tick zero. Once play starts, an
+  // older packet must not revive a seat, rewind a pose or reopen a match.
+  if (state && (packet.tick<state.tick || (state.status!=='waiting' && packet.status==='waiting') ||
+      (state.status==='playing' && packet.status==='playing' && packet.tick===state.tick) ||
+      (connection==='ended' && packet.status!=='ended'))) return;
   lastStateAt=performance.now();
   const wasAlive=!!me?.alive;
   const reset = !state || state.round !== packet.round || connection === 'reconnecting';
@@ -571,9 +585,11 @@ function snapshot(packet) {
   }
   if (document.hidden) prediction.reset();
   else if (me?.alive) prediction.reconcile(packet,me,sites);
-  view.apply(packet,seat);
+  view.apply(packet,seat,reset);
   session?.state(packet);
   if (packet.status === 'waiting') {
+    if (format) return announce('waiting',t('Waiting for players','En attente des joueurs'),
+      (seat ? seat+' · ' : '')+'OPS '+format.ops+' / '+format.mrc+' MRC');
     if (viewer()) return announce('waiting',t('Waiting for players','En attente des joueurs'),
       t('The match starts when both players join.','La partie commence quand les deux joueurs sont là.'));
     announce('waiting',session?.role==='host' ? t('Invite a friend','Invitez un ami') :
@@ -614,12 +630,20 @@ function connect() {
     try {
       const packet = JSON.parse(event.data);
       if (packet.type === 'welcome') {
+        state=me=boardKey=undefined;
         seat = packet.seat;
+        slot=packet.slot;
+        format=packet.format;
+        customSeats=[];
         if (session) session.welcome(packet);
         else token = packet.token;
         roomUI?.welcome(packet);
         seq = retryAt = 0;
       } else if (roomUI && packet.type==='lobby') {
+        if (packet.format) {
+          format=packet.format;
+          customSeats=packet.players;
+        }
         const assigned=roomUI.update(packet);
         if (assigned && assigned!==seat) {
           seat=assigned;
@@ -639,7 +663,8 @@ function connect() {
       } else if (session && packet.type==='spectator') {
         session.updateSpectator(packet);
       } else if (session && packet.type==='invite') {
-        session.updateLink(packet);
+        if (packet.slot!==undefined) roomUI?.invite?.(packet);
+        else session.updateLink(packet);
       } else if (session && packet.type==='closed') {
         if (!roomUI?.enabled && packet.reason==='ended' && connection==='ended') return;
         session.finish();
@@ -655,7 +680,10 @@ function connect() {
         if (packet.code==='versionMismatch') return mismatch();
         if (session && packet.code==='seatBusy') return;
         if (session && packet.code==='invalidToken' && session.retryInvite()) return;
-        if (session && packet.code==='seatReserved') return session.updateLink({});
+        if (session && packet.code==='seatReserved') {
+          if (packet.slot===undefined) session.updateLink({});
+          return;
+        }
         const errors = {
           hostGone:t('The host has left. Ask for a new invitation.','L’hôte a quitté la partie. Demandez une nouvelle invitation.'),
           workerFailed:t('Unable to start the match. Try reopening multiplayer.','Impossible de lancer la partie. Rouvrez le multijoueur.'),
@@ -663,7 +691,7 @@ function connect() {
           invalidInvite:t('This invitation has expired or was already used. Ask the host for a new link.',
             'Cette invitation a expiré ou a déjà servi. Demandez un nouveau lien à l’hôte.'),
           capacity:t('All rooms are busy. Try again later.','Toutes les salles sont occupées. Réessayez plus tard.'),
-          full:t('Both seats are occupied or reserved.', 'Les deux places sont occupées ou réservées.'),
+          full:t('All seats are occupied or reserved.', 'Toutes les places sont occupées ou réservées.'),
           invalidToken:t('Seat reservation expired.', 'La réservation de votre place a expiré.'),
         };
         fail(errors[packet.code] || packet.code);
@@ -731,7 +759,7 @@ window.addEventListener('pagehide',()=>{
   connection = 'closed';
   socket?.close();
 });
-createView(playing,MATCH_ROUND_CONFIG,()=>session?.managing).then(async result=>{
+createView(playing,MATCH_ROUND_CONFIG,()=>session?.managing,nickname).then(async result=>{
   view = result;
   view.observer.stats.onclick=toggleStats;
   // Import after the game initializes the shared movement definitions.

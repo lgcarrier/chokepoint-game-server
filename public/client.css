@@ -96,7 +96,8 @@
 #cp-local .cp-match-scoreboard .local-self { color:var(--amber); }
 #cp-local .cp-match-scoreboard .cp-score-team:first-child h3 { color:#81d7bc; }
 #cp-local .cp-match-scoreboard .cp-score-team:last-child h3 { color:var(--amber); }
-#cp-local .cp-match-scoreboard td:first-child { white-space:nowrap; }
+#cp-local .cp-match-scoreboard td:first-child { overflow-wrap:anywhere; }
+#cp-local .cp-match-scoreboard .local-seat { white-space:nowrap; }
 #cp-local .local-help { max-height:94vh; overflow:auto; }
 #cp-local progress { display: block; margin-top: .4em; accent-color: var(--team); }
 @media(max-width: 760px) {
@@ -109,6 +110,8 @@
 #cp-local .local-spectator { z-index:1; }
 #cp-local .local-spectator .sp-card { grid-row:1; grid-column:1; }
 #cp-local .local-spectator .sp-person { justify-content:space-between; }
+#cp-local .local-spectator .sp-person > div { min-width:0; }
+#cp-local .local-spectator .sp-name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 #cp-local .local-teammate-vitals { font:600 13px var(--readout); color:var(--side); }
 #cp-local .local-spectator .sp-gun { margin-top:7px; gap:.6em; }
 #cp-local .local-spectator .sp-icon { display:grid; place-items:center; }

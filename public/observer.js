@@ -1,7 +1,7 @@
 // Keep the match renderer responsible for following a target, clipping the
 // orbit to walls, dragging and zooming. The neutral offline dock also offers
 // enemy cameras and free flight, so mount only the team controls here.
-export function createObserver(playing,game,camera) {
+export function createObserver(playing,game,camera,nickname) {
   const {t,itemName,putIcon}=window.CPCombatUI;
   const dock=document.createElement('div');
   dock.className='sp-dock local-spectator';
@@ -80,7 +80,7 @@ export function createObserver(playing,game,camera) {
       requestAnimationFrame(move);
     };
   }
-  const label=p=>(p.human ? t('Player','Joueur') : 'Bot')+' · '+p.id;
+  const label=p=>(p.human ? nickname?.(p.id) || t('Player','Joueur') : 'Bot')+' · '+p.id;
   function showCard(player) {
     card.hidden=!player;
     if (!player) return;
@@ -89,7 +89,7 @@ export function createObserver(playing,game,camera) {
     const {id,weapon,observation:kit}=player;
     const rounds=kit?.ammo[weapon];
     const c4=snapshot.objective.carrier===id;
-    const key=[id,player.human,weapon,!!player.reload,player.magazine,rounds?.reserve,rounds?.silenced,
+    const key=[label(player),player.team,weapon,!!player.reload,player.magazine,rounds?.reserve,rounds?.silenced,
       kit?.health,kit?.armor,kit?.money,kit?.hasDefusalKit,c4,JSON.stringify(kit?.grenades)].join('|');
     if (key===cardKey) return;
     cardKey=key;
@@ -116,8 +116,8 @@ export function createObserver(playing,game,camera) {
     const canFly=!team && filter==='both';
     if (canFly && !ghost.parentNode) mode.add(ghost);
     if (!canFly && ghost.parentNode) ghost.remove();
-    const allies=snapshot.players.filter(p=>p.alive && (filter==='both' || p.team===filter));
-    const key=filter+'|'+allies.map(p=>p.id+p.human).join('|');
+    const allies=snapshot.players.filter(p=>p.alive && !p.hidden && (filter==='both' || p.team===filter));
+    const key=filter+'|'+allies.map(label).join('|');
     if (key!==listKey) {
       listKey=key;
       target.replaceChildren(...(allies.length ? allies.map(p=>new Option(touch ? p.id : label(p),p.id)) :

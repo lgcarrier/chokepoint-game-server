@@ -111,6 +111,95 @@ test('Guest and spectator grant, data, and revocation are independent',async t=>
   assert.equal((await run(receive)).data,'player');
 });
 
+const mailboxes=['guest',...Array.from({length:9},(_,i)=>'guest'+(i+1)),'spectator'];
+
+test('Nine numbered guests, the legacy guest and the viewer have separate inboxes and ACKs',async t=>{
+  const {DB,run,offer,claim,send,receive}=fixture(t);
+  const links=mailboxes.map((role,i)=>({role,key:secret(),invite:secret(),seq:i+1}));
+  await Promise.all(links.map(({role,invite})=>run({...offer,role,invite})));
+  assert.equal(DB.db.prepare('SELECT count(*) AS n FROM wire').get().n,links.length);
+  await Promise.all(links.map(({role,key,invite})=>run({...claim,role,key,invite})));
+  await Promise.all(links.map(async({role,key,invite,seq})=>{
+    assert.deepEqual(await run({...send,role,invite,seq,data:'pose '+role}),
+      {seq:0,ack:0,data:'',connected:true});
+    assert.deepEqual(await run({...receive,role,key,seq:seq+10,ack:seq,data:'reply '+role}),
+      {seq,ack:0,data:'pose '+role,connected:true});
+  }));
+  for (const {role,key,invite,seq} of links) {
+    assert.deepEqual(await run({...offer,op:'peek',role,invite,side:'host',ack:0}),
+      {seq:seq+10,ack:seq,data:'reply '+role,connected:true});
+    await run({...send,role,invite,seq:seq+1,ack:seq+10});
+    assert.deepEqual(await run({...receive,role,key,seq:seq+11,ack:seq+1,freshOnly:true}),
+      {seq:seq+1,ack:seq+10,data:'',connected:true});
+  }
+});
+
+test('Guest credentials cannot claim, read, write or revoke an adjacent slot',async t=>{
+  const {run,offer,claim,send,receive,end}=fixture(t);
+  const links=mailboxes.map(role=>({role,key:secret(),invite:secret()}));
+  await run({...offer,role:'guest1'});
+  await run({...offer,role:'guest9',key:secret()},403);
+  for (const {role,invite} of links) await run({...offer,role,invite});
+  for (const [i,{role,key,invite}] of links.entries()) {
+    const other=links[(i+1)%links.length];
+    await run({...claim,role,key,invite:other.invite},403);
+    await run({...claim,role,key,invite});
+    await run({...send,role,invite,data:role});
+    await run({...receive,role,key:other.key,seq:99,data:'wrong seat'},403);
+    await run({...send,role,key:other.key,seq:99,data:'wrong sender'},403);
+    await run({...offer,role,op:'peek',side:'host',ack:0,invite:other.invite},403);
+    await run({...end,role,key:other.key},403);
+    await run({...end,role,invite:other.invite},403);
+    assert.deepEqual(await run({...receive,role,key}),{seq:1,ack:0,data:role,connected:true});
+  }
+});
+
+test('Replacing and retiring one numbered guest leaves every other stream live',async t=>{
+  const {run,offer,claim,send,receive,end}=fixture(t);
+  const links=mailboxes.map(role=>({role,key:secret(),invite:secret()}));
+  for (const {role,key,invite} of links) {
+    await run({...offer,role,invite});
+    await run({...claim,role,key,invite});
+    await run({...send,role,invite,seq:8,data:role});
+    await run({...receive,role,key,seq:9,ack:8,data:'reply '+role});
+  }
+  const role='guest5',old=links.find(p=>p.role===role),invite=secret(),key=secret();
+  await run({...offer,role,invite});
+  await run({...receive,role,key:old.key},403);
+  await run({...send,role,invite:old.invite},403);
+  await run({...end,role,invite:old.invite},403);
+  assert.deepEqual(await run({...offer,op:'peek',role,invite,side:'host',ack:0}),
+    {seq:0,ack:0,data:'',connected:false});
+  await run({...claim,role,key,invite});
+  assert.deepEqual(await run({...receive,role,key}),{seq:0,ack:0,data:'',connected:true});
+  await run({...end,role,invite});
+  await run({...receive,role,key},403);
+  for (const link of links) if (link!==old) {
+    assert.deepEqual(await run({...send,role:link.role,invite:link.invite,seq:7}),
+      {seq:9,ack:8,data:'reply '+link.role,connected:true});
+    assert.equal((await run({...receive,role:link.role,key:link.key})).data,link.role);
+  }
+});
+
+test('Malformed mailbox names and credentials are rejected before any database access',async t=>{
+  const {DB,run,offer,claim,send,receive,end}=fixture(t);
+  let calls=0;
+  DB.prepare=()=>{calls++;throw Error('Invalid request reached storage');};
+  const peek={...offer,op:'peek',side:'host',ack:0};
+  for (const role of [undefined,null,1,['guest1'],{},'','guest0','guest01','guest10','guest-1',
+    'guest+1','guest1.0','Guest1','guest１',' guest1','guest9 ','guest1\n','guest1/2','spectator1']) {
+    for (const packet of [offer,claim,send,receive,peek,end]) await run({...packet,role},400);
+  }
+  const role='guest9';
+  for (const key of [null,1,{},[secret()],'',secret().slice(1),secret()+'0',secret().slice(1)+'=']) {
+    await run({...receive,role,key},400);
+    await run({...claim,role,invite:key},400);
+    await run({...peek,role,key},400);
+    await run({...end,role,invite:key},400);
+  }
+  assert.equal(calls,0);
+});
+
 test('Only host exchanges extend the channel lifetime, and used or expired invites stay closed',async t=>{
   const {DB,run,offer,claim,send,receive}=fixture(t);
   let now=1_800_000_000_000;

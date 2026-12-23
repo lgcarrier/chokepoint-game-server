@@ -99,7 +99,7 @@ const hostSQL=exchangeSQL('host','peer'),peerSQL=exchangeSQL('peer','host');
 async function exchange(db,p) {
   const {room,role,key,op,invite,side,seq,ack,data}=p;
   if (typeof room!=='string' || !roomPattern.test(room) ||
-      (role!=='guest' && role!=='spectator') || !isKey(key)) return reply(400);
+      (typeof role!=='string' || (role!=='spectator' && !/^guest[1-9]?$/.test(role))) || !isKey(key)) return reply(400);
   if (op!=='x' && op!=='peek' && op!=='end' && op!=='offer' && op!=='claim') return reply(400);
   if (op==='peek' && (!Number.isSafeInteger(ack) || ack<0 || side!=='host')) return reply(400);
   if ((op==='peek' || op==='claim' || op==='offer' || invite!==undefined) &&

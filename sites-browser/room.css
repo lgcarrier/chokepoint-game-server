@@ -74,3 +74,22 @@
 #cp-local #room-awake {display:flex;gap:.55em;align-items:center;margin:.7em 0;color:var(--bone);font:.95em var(--f-label);cursor:pointer}
 #cp-local #room-awake input {accent-color:var(--amber);cursor:pointer;margin:0}
 #cp-local #room-awake-msg {font:500 .84em var(--f-label);color:var(--bone-dim)}
+
+/* Numbered slots stay fixed for the match, including after reconnection. */
+#cp-local #slot-picker{display:grid;gap:.4em;text-align:left;color:var(--bone-dim);font:600 .95em var(--f-label);margin:.85em 0}
+#cp-local #invite-slot{background:#080d11;color:var(--bone);color-scheme:dark;font:700 1rem var(--f-label);border:1px solid #ffffff45;padding:.65em;min-width:0;width:100%;cursor:pointer}
+#cp-local .custom-room #room-roster{margin:.85em 0;gap:.2em}
+#cp-local .custom-room #room-roster>div{padding:.46em .52em;min-height:2.3em;gap:.55em}
+#cp-local .custom-room #room-roster .self{box-shadow:inset 0 0 0 1px var(--team)}
+#cp-local .custom-room .room-fields{margin-top:.75em}
+#cp-local .custom-room #room-team:disabled{opacity:1;color:var(--bone-dim)}
+#cp-local .custom-room .room-player{font-size:.98em}
+#cp-local .custom-room .room-role{font-size:.875em}
+#cp-local .custom-room #room h2{font-size:1.52em}
+#cp-local .custom-room #room-roster b{white-space:nowrap;font-size:.88em}
+#cp-local .custom-room #room-roster .room-status{text-align:right}
+#cp-local .custom-room #room-roster .room-role:not([hidden]){display:inline-block;margin-left:.55em}
+#cp-local .custom-room #room-roster .room-player{display:inline}
+@media(max-width:480px){
+  #cp-local .custom-room #room-roster .room-role:not([hidden]){display:block;margin-left:0}
+}

@@ -77,25 +77,30 @@ export function createRoomUI({notice,t,session,send,network}) {
   const countdown=find('countdown');
   const host=t('Host','Hôte'),guest=t('Guest','Invité');
   const roleName=role=>role==='host' ? host : guest;
-  const local=()=>lobby?.players.find(p=>p.role===session.role);
+  const local=()=>lobby?.players.find(p=>format ? p.slot===slot : p.role===session.role);
   const title=card.querySelector('h2');
-  let lobby,mode,fair=false;
-  const rows=['host','guest'].map(role=>{
+  let lobby,mode,fair=false,slot,format;
+  let rows=[];
+  function addRow(role){
     const row=document.createElement('div');
     row.innerHTML='<b></b><div><div class="room-player"></div><div class="room-role"></div></div><div class="room-status"></div>';
     find('roster').append(row);
     const [side,person,status]=row.children;
     person.lastChild.textContent=roleName(role);
     return {row,side,person:person.firstChild,status};
-  });
+  }
 
   function preferences() {
+    const params=new URL(location.href).searchParams;
+    const match=/^([1-5])v([1-5])$/.exec(params.get('size'));
+    const options=match && params.get('localMatch')==='versus' ?
+      {format:{ops:Number(match[1]),mrc:Number(match[2]),bots:params.get('fill')==='1'}} : {};
     try {
       const data=JSON.parse(sessionStorage.getItem('frimas.setup'));
       if (typeof data?.name==='string' && ['OPS','MRC'].includes(data.team))
-        return {team:data.team,name:data.name.slice(0,18)};
+        return {...options,team:data.team,name:data.name.slice(0,18)};
     } catch {}
-    return {};
+    return options;
   }
   function edit(values) {
     if (local() && !card.hidden) send({type:'lobby',...values});
@@ -113,12 +118,28 @@ export function createRoomUI({notice,t,session,send,network}) {
   function route(info) {
     return info?.peerRoute || info?.route;
   }
+  function routeSummary(info){
+    if(!format || session.role!=='host' || !info?.peers?.length)return routeName(route(info));
+    const n=info.peers.filter(p=>p.peerRoute==='Direct').length;
+    const other=info.peers.length-n;
+    if(!other)return n+' '+routeName('Direct');
+    return (n?n+' '+routeName('Direct')+' · ':'')+other+' '+routeName('Sites');
+  }
   function refreshPath() {
     if (card.hidden) return;
     const info=network();
     const via=route(info);
     const lag=Number.isFinite(info?.rttMs) && via!=='Host' ? ' · '+Math.round(info.rttMs)+' ms' : '';
-    path.textContent=routeName(via)+lag;
+    path.textContent=routeSummary(info)+lag;
+    if(format && session.role==='host'){
+      for(const {row,slot} of rows){
+        const link=info?.peers?.find(p=>p.slot===slot);
+        const route=row.querySelector('.room-role');
+        if(!link || !route)continue;
+        route.textContent=routeName(link.peerRoute)+(Number.isFinite(link.rttMs)?' · '+link.rttMs+' ms':'');
+        route.hidden=false;
+      }
+    }
     path.classList.toggle('slow',info?.rttMs>180 || info?.jitterMs>70);
   }
   setInterval(refreshPath,1000);
@@ -140,14 +161,39 @@ export function createRoomUI({notice,t,session,send,network}) {
       (coop ? side+t(' · 2 players + 3 bots vs. 5 bots',' · 2 joueurs et 3 bots contre 5 bots') :
         t('1 player + 4 bots per team','1 joueur et 4 bots par équipe'))+
         (fair?t(' · Limited visibility',' · Visibilité limitée'):'');
+    if(format){
+      title.textContent=ended ? title.textContent : 'OPS '+format.ops+' '+t('vs','contre')+' '+format.mrc+' MRC';
+      if(!ended)find('format').textContent=lobby.players.filter(p=>p.connected).length+'/'+lobby.players.length+
+        t(' connected',' en ligne')+' · '+(format.bots?t('Bots fill open seats','Bots aux places libres'):t('Players only','Joueurs seulement'))+
+        (fair?t(' · Limited visibility',' · Visibilité limitée'):'');
+    }
+    if(rows.length!==lobby.players.length){
+      find('roster').replaceChildren();
+      rows=lobby.players.map(p=>addRow(p.role));
+    }
     for (const [i,p] of lobby.players.entries()) {
       const {row,side,person,status}=rows[i];
-      row.dataset.team=side.textContent=p.team;
+      rows[i].slot=p.slot;
+      row.dataset.team=p.team;
+      side.textContent=format ? p.team+' '+(Number(p.seat.slice(4))+1) : p.team;
       row.classList.toggle('confirmed',p.ready && p.connected);
       person.textContent=p.name || (p.connected || p.reserveMs ? roleName(p.role) : t('Open seat','Place libre'));
+      person.nextElementSibling.textContent=roleName(p.role);
       person.nextElementSibling.hidden=!p.name;
+      if(format){
+        row.dataset.slot=String(p.slot);
+        row.classList.toggle('self',p.slot===slot);
+        if(p.slot===slot){
+          person.nextElementSibling.hidden=false;
+          person.nextElementSibling.textContent=t('You','Vous');
+        }
+      }
       status.textContent=!p.connected ? p.reserveMs ? t('Reconnecting','Reconnexion') : t('Waiting','En attente') :
         p.ready ? t('✓ Ready','✓ Prêt') : t('Joined','En ligne');
+      if(format && !p.connected && !p.reserveMs){
+        person.textContent=format.bots?t('Bot','Bot'):t('Open seat','Place libre');
+        status.textContent=format.bots?t('Available','Disponible'):t('Waiting','En attente');
+      }
     }
     card.querySelector('.room-fields').hidden=!player || ended;
     ready.hidden=!player;
@@ -155,7 +201,8 @@ export function createRoomUI({notice,t,session,send,network}) {
       name.placeholder=roleName(player.role);
       if (document.activeElement!==name) name.value=player.name;
       team.value=player.team;
-      team.disabled=name.disabled=counting;
+      name.disabled=counting;
+      team.disabled=!!format || counting;
       ready.setAttribute('aria-pressed',String(player.ready));
       ready.textContent=player.ready ? t('Cancel ready','Annuler la confirmation') :
         ended ? t('Play again','Rejouer') : t('Ready','Prêt');
@@ -167,7 +214,15 @@ export function createRoomUI({notice,t,session,send,network}) {
       isHost && !both ? t('Send the player link and keep this tab open.','Envoyez le lien de jeu et gardez cet onglet ouvert.') :
       coop ? t('Changing sides moves both players and resets ready checks.','Changer de camp déplace les deux joueurs. Confirmez à nouveau.') :
         t('Switching sides swaps both players and resets ready checks.','Changer de camp inverse les équipes. Confirmez à nouveau.');
-    if (isHost) {
+    if(format && player){
+      find('tip').textContent=ended ? t('Ready up to play again with the same teams.','Confirmez pour rejouer avec les mêmes équipes.') :
+        isHost && !both ? t('Choose an open seat and send its link privately. Each seat has its own link.',
+                            'Choisissez une place libre et envoyez son lien en privé. Chaque place a son propre lien.') :
+        format.bots ? t('When everyone here is ready, bots fill open seats.','Quand tous les joueurs présents sont prêts, les bots occupent les places libres.') :
+          t('Play begins when every seat is filled and ready.','La partie commence quand toutes les places sont prises et que tout le monde est prêt.');
+    }
+    if(isHost && format)panel.hidden=false;
+    if (isHost && !format) {
       const peer=lobby.players[1];
       panel.hidden=false;
       if (peer.connected && panel.querySelector('#invite-link').value) session.updateLink({});
@@ -177,15 +232,21 @@ export function createRoomUI({notice,t,session,send,network}) {
   }
   return {
     preferences,display,
-    welcome(packet){mode=packet.mode;fair=packet.fairPlay===true;lobby=undefined;},
+    welcome(packet){
+      mode=packet.mode;fair=packet.fairPlay===true;lobby=undefined;
+      slot=packet.slot;format=packet.format;
+      notice.classList.toggle('custom-room',!!format);
+    },
+    invite(packet){session.newInvite(packet);},
     update(packet) {
       lobby=packet;
-      if (session.role==='host' && packet.stage!=='playing')
+      if (format)session.roster(packet);
+      else if (session.role==='host' && packet.stage!=='playing')
         session.state({status:'waiting',peerReserveMs:packet.players[1].reserveMs});
       return local()?.seat;
     },
     get enabled(){return !!lobby;},
     nickname(id){return lobby?.players.find(p=>p.seat===id)?.name;},
-    pathText(info){return routeName(route(info));},
+    pathText(info){return routeSummary(info);},
   };
 }
