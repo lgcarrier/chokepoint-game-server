@@ -1,0 +1,88 @@
+import {createPrivateRooms} from '../src/private.mjs';
+
+// One Worker per match. Channel IDs and roles belong to the trusted bridge.
+// Only the packet field of a message may originate from a remote peer.
+const rooms=createPrivateRooms({maxRooms:1,reserveMs:90_000});
+const peers=new Map();
+const opening=new Map([['host','create'],['guest','join'],['spectator','watch']]);
+const reservations=new Map();
+const encoder=new TextEncoder();
+const emit=(id,packet)=>postMessage({type:'message',id,packet});
+const notifyClosed=id=>postMessage({type:'close',id});
+const now=()=>performance.now();
+
+function open(id,role) {
+  if (peers.has(id)) return; // A duplicate must not replace a live channel.
+  if (peers.size>=12 || !opening.has(role)) {
+    emit(id,{type:'error',code:peers.size>=12?'capacity':'forbidden'});
+    return notifyClosed(id);
+  }
+  let session,started=now(),count=0,errors=0;
+  const timeout=setTimeout(()=>close(),5000);
+  function close(notify=true) {
+    if (!peers.delete(id)) return;
+    clearTimeout(timeout);
+    session?.leave();
+    if (notify) notifyClosed(id);
+  }
+  function reject(code,fatal=true) {
+    emit(id,{type:'error',code});
+    if (fatal || ++errors>=8) close();
+  }
+  const client={
+    close,
+    send(packet) {
+      if (packet.type==='welcome') {
+        if (packet.role!==role) throw Error('Unexpected admission role');
+        reservations.set(role,{room:packet.room,token:packet.token});
+      }
+      // Match JSON-over-WebSocket semantics. Snapshots can include mutable
+      // Vector3 instances and optional fields with undefined values.
+      emit(id,JSON.parse(JSON.stringify(packet)));
+    },
+  };
+  function message(raw) {
+    if (now()-started>=1000) { started=now(); count=0; }
+    if (++count>150) return reject('rateLimit');
+    if (!raw || typeof raw!=='object' || Array.isArray(raw)) return reject('invalidInput',false);
+    let packet;
+    try {
+      const wire=JSON.stringify(raw);
+      if (wire.length>2048 || encoder.encode(wire).length>2048) return reject('invalidInput');
+      packet=JSON.parse(wire);
+    } catch { return reject('invalidInput'); }
+    if (session) {
+      if (!session.input(packet)) reject('invalidInput',false);
+      return;
+    }
+    if (packet.protocol!==__FRIMAS_PROTOCOL__ || packet.build!==__FRIMAS_BUILD__)
+      return reject('versionMismatch');
+    delete packet.protocol;
+    delete packet.build;
+    if (packet.type==='resume') {
+      // A valid seat token still cannot turn a viewer channel into a player.
+      const prior=reservations.get(role);
+      if (!prior || packet.token!==prior.token || packet.room!==prior.room) return reject('invalidToken');
+    } else if (packet.type!==opening.get(role)) return reject('forbidden');
+    const result=rooms.connect(client,packet);
+    if (result.error) return reject(result.error);
+    session=result;
+    clearTimeout(timeout);
+  }
+  peers.set(id,{message,close});
+}
+
+self.onmessage=({data})=>{
+  if (!data || typeof data.id!=='string' || !data.id || data.id.length>256) return;
+  const {type,id}=data;
+  if (type==='open') open(id,data.role);
+  else if (type==='message') peers.get(id)?.message(data.packet);
+  else if (type==='close') peers.get(id)?.close(false);
+};
+// A dropped channel hands the seat to a bot. Only disposing the worker ends
+// its clock. Browser suspension and page termination still affect this host.
+setInterval(()=>{
+  if (rooms.size) rooms.advance(now());
+  if (!rooms.size) reservations.clear();
+},4);
+postMessage({type:'ready'});

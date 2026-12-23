@@ -13,6 +13,15 @@ const {outputFiles}=await build({
   bundle:true,format:'iife',globalName:'spectatorQR',minify:true,write:false,
 });
 const result=source+'\n\n'+boundary+'\n/*!\n'+license.trimEnd()+'\n*/\n'+outputFiles[0].text;
+const lobbyFile=new URL('../public/lobby.html',import.meta.url);
+const lobby=await readFile(lobbyFile,'utf8');
+const template=/<template id="uqr-licence">[\s\S]+?<\/template>/;
+if(!template.test(lobby))throw Error('Missing the lobby QR licence');
+const notice=license.trimEnd().replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const updated=lobby.replace(template,()=>'<template id="uqr-licence">'+notice+'</template>');
 if (process.argv.includes('--check')) {
-  if (result!==original) throw Error('Run npm run vendor:qr to update the embedded encoder');
-} else await writeFile(file,result);
+  if (result!==original || updated!==lobby) throw Error('Run npm run vendor:qr to update the embedded encoder');
+} else {
+  await writeFile(file,result);
+  await writeFile(lobbyFile,updated);
+}

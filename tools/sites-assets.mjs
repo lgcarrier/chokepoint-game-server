@@ -1,0 +1,79 @@
+// Package only the official Frimas assets needed by the Sites match. Never
+// copy a whole checkout, a server directory, installed maps or a user's data.
+import {constants} from 'node:fs';
+import {copyFile,lstat,mkdir,readFile,realpath,rm,stat,writeFile} from 'node:fs/promises';
+import {dirname,join,resolve} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {frimasAssets} from '../src/frimas-assets.mjs';
+
+const dist=fileURLToPath(new URL('../../chokepoint-game/dist/',import.meta.url));
+const simulation=['frimas','frimas-world','human-combat','human-controllers'];
+const notices=['THIRD_PARTY_NOTICES.md','vendor/three/LICENSE','rendering/smaa/LICENSE.txt'];
+
+async function source(path) {
+  if (!/^(?:[\w-]+\/)*[\w@.-]+$/.test(path) || path.includes('..') || path.endsWith('.cpmap'))
+    throw Error('Invalid Frimas asset path: '+path);
+  const file=join(dist,path);
+  if (!(await lstat(file)).isFile() || await realpath(file)!==file)
+    throw Error('Frimas asset must be a regular file without symlinks: '+path);
+  return file;
+}
+
+// A few weapon layers use another operator as a fallback. The guest allowlist
+// permits those paths, but only the layers named by the roster exist in dist.
+function hasAtlas(path,roster) {
+  const key=/^assets\/vintage\/(?:roster|locomotion\/upper)\/(\w+)-(\w+)\.(?:json|webp)$/.exec(path);
+  return !key || roster.heldItems[key[1]]?.includes(key[2]);
+}
+
+async function singleMission() {
+  const registry=JSON.parse(await readFile(await source('registry.json'),'utf8'));
+  const map=registry.find(row=>row.id==='frontenac');
+  const mission=map?.variants.find(row=>row.id==='defusal');
+  const worlds=await readFile(await source('maps/official/worlds.js'),'utf8');
+  const data=JSON.parse(worlds.replace(/^export const worlds = /,'').replace(/;\s*$/,''));
+  if (!mission || map.package || !data.frontenac) throw Error('Build the official Frimas mission first');
+  return new Map([
+    ['registry.json',JSON.stringify([{...map,variants:[mission]}])+'\n'],
+    ['maps/official/worlds.js','export const worlds = '+JSON.stringify({frontenac:data.frontenac})+';\n'],
+  ]);
+}
+
+export async function prepareSitesAssets(destination) {
+  const directory=resolve(destination);
+  const roster=JSON.parse(await readFile(await source('assets/vintage/roster.json'),'utf8'));
+  const filtered=await singleMission();
+  const paths=new Set(notices);
+  for (const name of simulation) paths.add('engine/simulation/'+name+'.js');
+  for (const url of frimasAssets()) {
+    // /local belongs to the match client, which is built separately.
+    if (!url.startsWith('/local/') && hasAtlas(url.slice(1),roster)) paths.add(url.slice(1));
+  }
+
+  // Fail if a release is already present. Only clean up an incomplete output
+  // we created ourselves, leaving both checkouts and previous releases intact.
+  await mkdir(directory);
+  try {
+    let bytes=0;
+    for (const path of paths) {
+      const target=join(directory,path);
+      const file=await source(path);
+      await mkdir(dirname(target),{recursive:true});
+      if (filtered.has(path)) await writeFile(target,filtered.get(path),{flag:'wx'});
+      else await copyFile(file,target,constants.COPYFILE_EXCL|constants.COPYFILE_FICLONE);
+      bytes+=(await stat(target)).size;
+    }
+    const start=await readFile(join(directory,'engine/start.js'),'utf8');
+    const build=/window\.CPGameplayBuild\s*=\s*['"]([a-f0-9]{20})['"]/.exec(start)?.[1];
+    if (!build) throw Error('Missing build ID. Run npm run build in chokepoint-game');
+    return {directory,build,files:paths.size,bytes};
+  } catch (error) {
+    await rm(directory,{recursive:true,force:true});
+    throw error;
+  }
+}
+
+if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
+  if (process.argv.length!==3) throw Error('Usage: node tools/sites-assets.mjs <new-directory>');
+  console.log(JSON.stringify(await prepareSitesAssets(process.argv[2])));
+}

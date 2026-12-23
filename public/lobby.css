@@ -166,3 +166,23 @@ label:has(:checked) :is(strong,svg) {color:var(--gold)}
   input {appearance:auto}
   #create-match {border:1px solid}
 }
+
+.credits{margin-top:1.3rem;max-width:100%;color:#eee9de;text-shadow:0 1px 4px #000,0 1px 12px #0009}
+.credits nav{display:flex;align-items:center;flex-wrap:wrap;gap:0 1rem;font-size:.875rem;line-height:1.4}
+.credits strong{padding-right:1rem;border-right:1px solid #ede5cc69}
+.credits a{text-decoration:none;display:inline-flex;gap:.32em;align-items:center;min-height:40px;color:var(--gold);font-weight:600}
+.credits a::after{content:"";width:.68em;height:.68em;background:currentColor;clip-path:polygon(12% 0,100% 0,100% 88%,82% 88%,82% 31%,13% 100%,0 87%,69% 18%,12% 18%)}
+.credits a:is(:hover,:focus-visible){color:#fff;text-decoration:underline;text-underline-offset:.22em}
+.credits small{display:block;font-size:.8rem;line-height:1.5}
+.credits small span{display:inline-block}
+@media(max-width:480px){
+  .credits nav{gap:0 .75rem;font-size:.81rem}
+  .credits strong{padding-right:.75rem}
+  .credits a{min-height:44px}
+  .credits small{font-size:.75rem}
+}
+@media(max-width:1110px){.credits a::after{display:none}}
+@media(max-width:360px){
+  .credits nav{column-gap:.5rem;font-size:.75rem}
+  .credits strong{padding-right:.5rem}
+}

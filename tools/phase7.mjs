@@ -28,6 +28,21 @@ try {
   server=await startServer({port:0});
   const a=await open('en-US'),b=await open('fr-CA');
   await a.goto(server.url+'/',options);
+  const footer=a.locator('.credits');
+  assert.equal(await footer.locator('small').textContent(),
+    '© 2026 Louis-Guillaume Carrier-Bédard. All rights reserved.');
+  assert.deepEqual(await footer.getByRole('link').evaluateAll(nodes=>nodes.map(link=>link.href)),
+    ['','-server','-ml'].map(suffix=>'https://github.com/lgcarrier/chokepoint-game'+suffix));
+  await a.locator('#language').click();
+  assert.deepEqual(await footer.getByRole('link').allTextContents(),['Jeu','Serveur','Entraînement des bots']);
+  assert.match(await footer.locator('small').textContent(),/Tous droits réservés/);
+  await a.getByRole('button',{name:'Crédits et licences'}).click();
+  const panel=a.getByRole('dialog',{name:'Crédits et licences'});
+  await panel.getByText('uqr',{exact:true}).click();
+  assert.ok(await panel.getByText(/Project Nayuki/).isVisible());
+  await panel.getByRole('button',{name:'Fermer'}).click();
+  assert.ok(await panel.isHidden());
+  await a.locator('#language').click();
   assert.ok(await a.locator('#fair').isHidden());
   await a.locator('label[for=versus]').click();
   await a.locator('#fair').check();

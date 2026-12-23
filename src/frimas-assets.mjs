@@ -144,3 +144,8 @@ for (const outfit of ['original','A','B','C','navtac','sonder_9','cold_front','r
 export function isFrimasAsset(path) {
   return files.has(path);
 }
+
+// Expose paths for packaging without giving callers a mutable allowlist.
+export function frimasAssets() {
+  return files.values();
+}

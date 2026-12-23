@@ -1,0 +1,130 @@
+// Run the bundled program in a real, isolated Chrome worker. Credentials
+// stay in page memory and are never included in failures, output or URLs.
+import {createServer} from 'node:http';
+import {once} from 'node:events';
+import {chromium} from 'playwright';
+import {buildBrowserHost} from './build.mjs';
+
+const {code,gameBuild,protocol}=await buildBrowserHost();
+const http=createServer((req,res)=>{
+  res.setHeader('Cache-Control','no-store');
+  if (req.url==='/worker.js') {
+    res.setHeader('Content-Type','text/javascript');
+    res.end(code);
+  } else if (req.url==='/') {
+    res.setHeader('Content-Type','text/html');
+    res.end('<!doctype html><title>Frimas isolated worker test</title>');
+  } else res.writeHead(404).end();
+});
+http.listen(0,'127.0.0.1');
+await once(http,'listening');
+let browser;
+try {
+  browser=await chromium.launch(process.env.CHROME_EXECUTABLE?
+    {executablePath:process.env.CHROME_EXECUTABLE}:{channel:process.env.CHROME_CHANNEL||'chrome'});
+  const page=await browser.newPage();
+  await page.goto('http://127.0.0.1:'+http.address().port);
+  const summary=await page.evaluate(async ({build,protocol})=>{
+    let failure,ready=false;
+    const worker=new Worker('/worker.js');
+    const peers=new Map();
+    worker.onerror=e=>{ failure=e.message+' at worker line '+e.lineno; };
+    worker.onmessage=({data})=>{
+      if (data.type==='ready') { ready=true; return; }
+      const peer=peers.get(data.id);
+      if (data.type==='close') peer.transportClosed=true;
+      if (data.type==='message') {
+        const p=data.packet;
+        peer[p.type]=p;
+        if (p.type==='state' && p.probe) send(data.id,{type:'pong',id:p.probe});
+      }
+    };
+    function check(assertion,reason) {
+      if (!assertion) throw Error(reason);
+    }
+    async function wait(condition,reason) {
+      const start=performance.now();
+      while (!condition()) {
+        if (failure) throw Error(failure);
+        check(performance.now()-start<15000,reason);
+        await new Promise(resolve=>setTimeout(resolve,15));
+      }
+    }
+    function send(id,packet) { worker.postMessage({type:'message',id,packet}); }
+    function open(id,role,packet) {
+      const record={};
+      peers.set(id,record);
+      worker.postMessage({type:'open',id,role});
+      send(id,{protocol,build,...packet});
+      return record;
+    }
+    function drop(id) { worker.postMessage({type:'close',id}); }
+    async function deny(id,role,packet,code) {
+      const attempt=open(id,role,packet);
+      await wait(()=>attempt.transportClosed,'denied channel failed to close');
+      check(!attempt.welcome && attempt.error?.code===code,'incorrect rejection on '+id);
+    }
+    try {
+      await wait(()=>ready,'worker readiness');
+      await deny('intruder','guest',{type:'create',mode:'coop'},'forbidden');
+      const owner=open('a','host',{type:'create',mode:'coop'});
+      await wait(()=>owner.welcome && owner.state?.status==='waiting','host admission');
+      const {room,invite,token}=owner.welcome;
+      check(/^[\w-]{43}$/.test(invite),'invite encoding');
+      const join={type:'join',room,invite};
+      await deny('stale','guest',{...join,build:'outdated'},'versionMismatch');
+      await deny('wrong-role','spectator',join,'forbidden');
+      const guest=open('b','guest',join);
+      await wait(()=>guest.welcome && owner.state?.status==='playing','guest admission');
+      check(guest.welcome.seat==='OPS-1' && owner.welcome.seat==='OPS-0','co-op seats');
+      check(owner.state.players.length===10 && owner.state.players.filter(p=>p.human).length===2,'5v5');
+      await deny('replay','guest',join,'invalidInvite');
+      send('a',{type:'inviteSpectator'});
+      await wait(()=>owner.spectator?.invite,'spectator invitation');
+      const watcher=open('c','spectator',{type:'watch',room,invite:owner.spectator.invite});
+      await wait(()=>watcher.welcome && watcher.state,'spectator admission');
+      check(watcher.welcome.seat===null,'viewer claimed a seat');
+      send('c',{type:'cancel'});
+      send('b',{type:'input',seq:1,input:{buy:'ballistic_vest'}});
+      await wait(()=>watcher.error?.code==='forbidden' && guest.state?.ack===1,'read-only viewer and guest input');
+      check(guest.state.players.find(p=>p.id==='OPS-1').money===150,'purchase');
+      const tick=guest.state.tick;
+      drop('a');
+      await wait(()=>guest.state.tick>tick+30 && guest.state.players.filter(p=>p.human).length===1,'bot takeover');
+      const resume={type:'resume',room,token};
+      await deny('other','guest',resume,'invalidToken');
+      const restored=open('a2','host',resume);
+      await wait(()=>restored.welcome && restored.state?.players.filter(p=>p.human).length===2,'host reconnect');
+      check(restored.welcome.token!==token,'resume rotation');
+      send('a2',{type:'revokeSpectator'});
+      await wait(()=>watcher.transportClosed && watcher.closed?.reason==='revoked','spectator revocation');
+      await wait(()=>guest.state.phase==='live','start of live round');
+      const me=()=>guest.state.players.find(p=>p.id==='OPS-1');
+      const prior=me().ammo[me().weapon].ammo;
+      send('b',{type:'input',seq:2,input:{forward:1,fire:true}});
+      await wait(()=>guest.state.ack===2 && me().speed>0 && me().ammo[me().weapon].ammo<prior,'move and fire');
+      const result={build,protocol,tick:guest.state.tick,serverHz:guest.state.serverHz};
+      const oldTick=guest.state.tick;
+      drop('b');
+      await wait(()=>restored.state.tick>oldTick+12 && restored.state.players.filter(p=>p.human).length===1,'guest handoff');
+      const returned=open('b2','guest',{type:'resume',room,token:guest.welcome.token});
+      await wait(()=>returned.welcome && returned.state?.players.filter(p=>p.human).length===2,'guest recovery');
+      check(returned.welcome.token!==guest.welcome.token && returned.welcome.seat==='OPS-1','guest rotation');
+      send('a2',{type:'cancel'});
+      await wait(()=>returned.transportClosed && restored.transportClosed,'host cancellation');
+      const home=open('d','host',{type:'create',mode:'versus',fairPlay:true});
+      await wait(()=>home.welcome,'versus admission');
+      const away=open('e','guest',{type:'join',room:home.welcome.room,invite:home.welcome.invite});
+      await wait(()=>away.state?.fairPlay && home.state?.status==='playing','private versus clock');
+      check(away.welcome.seat==='MRC-1' && away.state.players.some(p=>p.hidden && !p.position),'filtered rival');
+      send('d',{type:'inviteSpectator'});
+      await wait(()=>home.error?.code==='forbidden','filtered spectator block');
+      return result;
+    } finally { worker.terminate(); }
+  },{build:gameBuild,protocol});
+  console.log('Frimas worker passed co-op, reconnect, spectator and limited versus',summary);
+} finally {
+  await browser?.close();
+  http.close();
+  http.closeAllConnections();
+}

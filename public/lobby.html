@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="/local/lobby.css">
   <script defer src="/map-language.js"></script>
   <script defer src="/local/lobby.js"></script>
+  <link rel="stylesheet" href="/credits.css">
+  <script type="module" src="/credits.js"></script>
 </head>
 <body>
   <div class="poster" aria-hidden="true">
@@ -68,6 +70,38 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h19m-8-8 8 8-8 8"/></svg>
     </a>
     <p id="invite-hint" data-fr="Vous obtiendrez un lien à usage unique pour inviter un ami.">You’ll get a single-use link to invite a friend.</p>
+    <footer class="credits">
+      <nav aria-label="GitHub">
+        <strong aria-hidden="true">GitHub</strong>
+        <a href="https://github.com/lgcarrier/chokepoint-game" target="_blank" rel="noopener noreferrer" data-fr="Jeu">Game</a>
+        <a href="https://github.com/lgcarrier/chokepoint-game-server" target="_blank" rel="noopener noreferrer" data-fr="Serveur">Server</a>
+        <a href="https://github.com/lgcarrier/chokepoint-game-ml" target="_blank" rel="noopener noreferrer" data-fr="Entraînement des bots">Bot training</a>
+      </nav>
+      <button id="open-credits" type="button" aria-haspopup="dialog" aria-controls="credits-dialog" data-fr="Crédits et licences">Credits &amp; Licences</button>
+      <small>© 2026 Louis-Guillaume Carrier-Bédard. <span data-fr="Tous droits réservés.">All rights reserved.</span></small>
+    </footer>
   </main>
+  <template id="uqr-licence">MIT License
+
+Copyright (c) Project Nayuki
+Copyright (c) 2023 Anthony Fu &lt;https://github.com/antfu&gt;
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</template>
 </body>
 </html>
