@@ -5,6 +5,8 @@ import * as roundRules from '/engine/rules/simulation.js';
 import { privateMatch } from './private.js';
 import { createSocket, createRoomUI } from './connection.js';
 import { createView } from './view.js';
+import { VintageAssets } from '/engine/sprites/atlas.js';
+import { createOperatorPicker } from '/engine/sprites/operator-picker.js';
 import { createReconciliation } from './reconciliation.js';
 
 const version=document.querySelector('meta[name="chokepoint-network"]')?.content;
@@ -785,7 +787,8 @@ window.addEventListener('pagehide',()=>{
   connection = 'closed';
   socket?.close();
 });
-createView(playing,MATCH_ROUND_CONFIG,()=>session?.managing,nickname).then(async result=>{
+const operator=sites ? (id,team)=>roomUI.operator(id,team) : undefined;
+createView(playing,MATCH_ROUND_CONFIG,()=>session?.managing,nickname,operator).then(async result=>{
   view = result;
   view.observer.stats.onclick=toggleStats;
   // Import after the game initializes the shared movement definitions.
@@ -793,6 +796,7 @@ createView(playing,MATCH_ROUND_CONFIG,()=>session?.managing,nickname).then(async
   prediction=createReconciliation(createMovementPrediction(window.__G.physics));
   if (sites) {
     roomUI=createRoomUI({notice,t,session,send:sendControl,
+      roster:await VintageAssets.getRoster(),createOperatorPicker,
       network:()=>socket?.diagnostics?.(),inputReport:()=>socket?.inputReport?.(),transport:()=>socket});
     routeLabel=document.createElement('span');
     routeLabel.className='path';

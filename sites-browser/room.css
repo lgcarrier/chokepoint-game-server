@@ -14,6 +14,7 @@
 #cp-local .room-fields {display:grid;grid-template-columns:1fr 1fr;gap:.75em;margin-top:1.1em}
 #cp-local .room-fields label {display:grid;gap:.38em;min-width:0;font:650 .95em var(--f-label);color:var(--bone)}
 #cp-local .room-fields :is(input,select) {width:100%;min-width:0;min-height:2.7em;background:#080d11;color:var(--bone);border:1px solid #ffffff40;border-radius:2px;padding:.45em .55em;font:500 1rem var(--f-label);color-scheme:dark;user-select:text}
+#cp-local #room .operator-picker {--figure-height:clamp(92px,16dvh,142px)}
 #cp-local #room-roster {margin:1.1em 0 .95em;display:grid;gap:.3em}
 #cp-local #room-roster > div {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:.75em;padding:.62em .8em;border-left:3px solid var(--team);background:#8fc7d00d}
 #cp-local #room-roster [data-team=MRC] {--team:var(--amber);background:#efb4590e}
@@ -82,7 +83,8 @@
 /* Numbered slots stay fixed for the match, including after reconnection. */
 #cp-local #slot-picker{display:grid;gap:.4em;text-align:left;color:var(--bone-dim);font:600 .95em var(--f-label);margin:.85em 0}
 #cp-local #invite-slot{background:#080d11;color:var(--bone);color-scheme:dark;font:700 1rem var(--f-label);border:1px solid #ffffff45;padding:.65em;min-width:0;width:100%;cursor:pointer}
-#cp-local .custom-room #room-roster{margin:.85em 0;gap:.2em}
+#cp-local .custom-room #room {container:room / inline-size}
+#cp-local .custom-room #room-roster{margin:.85em 0;gap:.2em;overflow-y:auto;max-height:clamp(9em,calc(90dvh - 30em),29em)}
 #cp-local .custom-room #room-roster>div{padding:.46em .52em;min-height:2.3em;gap:.55em}
 #cp-local .custom-room #room-roster .self{box-shadow:inset 0 0 0 1px var(--team)}
 #cp-local .custom-room .room-fields{margin-top:.75em}
@@ -172,6 +174,24 @@
 #cp-local #room-advice:not(:empty){margin:.2em 0 .45em;font-weight:700}
 #cp-local #room-rank>div span{color:inherit}
 #cp-local #room-discovery p{font:500 .94rem/1.35 var(--f-label);margin:.4em 0 0;color:var(--bone-dim)}
+/* Pair larger teams so the operator row and Ready stay in view together. */
+@container room (min-width:460px) {
+  #cp-local .custom-room #room-roster:has(>:nth-child(6)) {
+    grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-flow:dense; column-gap:6px;
+    max-height:none;
+  }
+  #cp-local .custom-room #room-roster:has(>:nth-child(6))>div {
+    grid-template-columns:3em minmax(0,1fr) auto;gap:0 .45em;padding:2px 6px;
+    line-height:1.05;
+  }
+  #cp-local .custom-room #room-roster:has(>:nth-child(6))>[data-team=OPS] {grid-column:1}
+  #cp-local .custom-room #room-roster:has(>:nth-child(6))>[data-team=MRC] {grid-column:2}
+  #cp-local .custom-room #room-roster:has(>:nth-child(6)) .room-status {grid-column:3;grid-row:1}
+  #cp-local .custom-room #room-roster:has(>:nth-child(6)) .room-signal {
+    grid-column:2/-1;grid-row:2;text-align:left;font-size:.8rem;line-height:1.1;
+  }
+  #cp-local #room .operator-picker {--figure-height:clamp(88px,14dvh,138px)}
+}
 /* Host actions must remain above the round HUD at laptop height. */
 #cp-local.private-match .local-notice{z-index:5}
 #cp-local .local-notice:not([hidden])~.local-playing :is(.cp-match-score,.cp-match-status,.local-network,#private-menu){display:none!important}

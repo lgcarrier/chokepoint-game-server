@@ -35,7 +35,7 @@ test('Frimas guest can load the built page and its transitive browser modules',a
 test('Frimas guest can stream equipment, movement, loading art and both audio languages',()=>{
   for (const path of [
     '/chokepoint.html','/assets/launcher/loading/c_squadron.webp','/assets/launcher/loading/free_rifles-c4.webp',
-    '/assets/hud/items/killfeed_atlas@2x_hl.png','/assets/vintage/ui/c4-overlay-led.png',
+    '/assets/hud/items/killfeed_atlas@2x_hl.png','/assets/vintage/ui/c4-overlay-led.png','/assets/vintage/ui/operator-lineup.png',
     '/assets/vintage/roster/gi_7-rh_45_covert_suppressed.webp','/assets/vintage/roster/mr_whiskers.json',
     '/assets/vintage/locomotion/upper/navtac-stun_grenade.json','/assets/vintage/equipment/red_cell/c4.webp',
     '/assets/vintage/equipment/c_squadron/defuse-c4.json','/assets/vintage/weapons/arden_r90.webp',

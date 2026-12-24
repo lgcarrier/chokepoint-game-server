@@ -6,10 +6,12 @@ The private multiplayer Site uses this mode for games between friends. The host 
 
 1. In the multiplayer launcher choose co-op or versus, enter an optional nickname and select OPS (defend) or MRC (attack). The host can enable **Sites relay only** in Connection options to prevent direct connections for both the guest and spectator. This can add substantial latency. Limited visibility in versus disables spectator invitations.
 2. Share the player link with one friend who already has Site access. The guest can edit their nickname and change sides. Co-op keeps both players together. Versus swaps their sides. A side change clears both confirmations.
-3. Both players select Ready. A three-second countdown begins. Withdrawing a vote or losing a player cancels the countdown. A spectator sees the roster without a vote. In the match, Tab shows the players and I opens host controls. Press F2 for diagnostics.
+3. Click one of the four operators below your team, then select Ready. A three-second countdown begins. Withdrawing a vote or losing a player cancels the countdown. A spectator sees the roster without a vote. In the match, Tab shows the players and I opens host controls. Press F2 for diagnostics.
 4. After a completed match the same two players can select Play again within ten minutes. The room retains its spectator, seats, roles and names. Scores, input, prediction and the simulation reset on restart. Ending the room manually closes it for everyone.
 
-Only the Sites adapter opts into the lobby. Its create packet sets `lobby:true` and can include `team` and `name`. For the two presets the Worker assigns both seats and accepts only a player's own changes via `{type:'lobby',name?,team?,ready?}`. The client renders confirmed lobby messages. Never start a game or assign a team using a client timer. Both the browser Worker and the Node server still accept the original two-seat flow without the flag.
+In preset and custom rooms, each player can choose an operator until the countdown. The selected Spec-Ops operator holds a Kestrel M4 and the selected Merc holds a KZ-47 for the preview. Starting weapons stay the same. The room remembers each player's choice for each side through team changes, reconnects and rematches. Spectators see the selected uniforms during play.
+
+Only the Sites adapter opts into the lobby. Its create packet sets `lobby:true` and can include `team` and `name`. For the two presets the Worker assigns both seats and accepts only a player's own changes via `{type:'lobby',name?,team?,ready?}` or a separate `{type:'lobby',operator}` with a team roster ID. The client renders confirmed lobby messages. Never start a game or assign a team using a client timer. Both the browser Worker and the Node server still accept the original two-seat flow without the flag.
 
 ## Phase 11 custom teams
 

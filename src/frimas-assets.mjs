@@ -1,6 +1,7 @@
 // Exact paths for the authenticated Frimas guest. Adding a file to dist or
 // public must never make it remotely readable by default. The gateway checks
 // the session, canonical path, query and resolved file before serving it.
+import {operatorRoster} from './operators.mjs';
 const files=new Set();
 const words=text=>text.trim().split(/\s+/);
 function allow(directory,names,extension='') {
@@ -30,7 +31,7 @@ scripts('/engine/simulation',`
   clearance collision defusal equipment flashbang hearing hit-volumes human-movement prediction radio
   round-bots round sounds
 `);
-scripts('/engine/sprites','actors atlas c4 carrier controller gear operator visitor');
+scripts('/engine/sprites','actors atlas c4 carrier controller gear operator operator-picker visitor');
 allow('/local','client.css client.js connection.js private.css private.js reconciliation.js view.js observer.js');
 
 // The standard boot imports mods.js and its shared kit definitions. Several
@@ -105,9 +106,7 @@ for (const team of ['OPS','MRC','fr-CA/OPS','fr-CA/MRC']) {
 // Equipment picked up later in the match streams on demand. Keep both the
 // first-person layers and the other operators' third-person animation sheets.
 const vintage='/assets/vintage/';
-const ops='gi_7 sonder_9 c_squadron navtac';
-const mercs='jackal_crew red_cell free_rifles cold_front';
-const operators=ops+' '+mercs;
+const operators=[...operatorRoster.OPS,...operatorRoster.MRC].join(' ');
 const pistols='arden_57 falcon_50 kron_p28 moretti_twin_40 rh_45_covert volk_9x19';
 const shortGuns='arden_r90 bauer_s9 m10_micro moretti_12g moretti_auto12 rh_sub5 rh_u45';
 const rifles='apex_338 arden_saw249 bauer_a77 bauer_recon kestrel_m4 kron_550_dmr kron_552 kz_47 rafale_556 rh_308_auto sentinel_556';
@@ -120,7 +119,7 @@ function atlas(directory,names) {
 }
 allow('/assets/vintage','roster.json');
 allow(vintage+'ui',`
-  apex_338-scope.png rifle-scope.png portraits.png c4-overlay.json c4-overlay-glyphs.png c4-overlay-led.png
+  apex_338-scope.png rifle-scope.png portraits.png operator-lineup.png c4-overlay.json c4-overlay-glyphs.png c4-overlay-led.png
 `);
 // The native arm painter initializes cloth for the entire uniform palette.
 allow(vintage+'uniforms',operators+' vip','.png');
@@ -134,7 +133,7 @@ for (const skin of words(operators)) {
   atlas('roster',layers);
   atlas('locomotion/upper',layers);
   atlas(skin,rifles);
-  atlas('equipment/'+skin,equipment+(words(ops).includes(skin) ? ' defuse-c4' : ' c4'));
+  atlas('equipment/'+skin,equipment+(operatorRoster.OPS.includes(skin) ? ' defuse-c4' : ' c4'));
 }
 for (const outfit of ['original','A','B','C','navtac','sonder_9','cold_front','red_cell']) {
   atlas('pistols/'+outfit,pistols);

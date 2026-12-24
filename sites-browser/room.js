@@ -33,7 +33,7 @@ export function screenGuard(wakeLock,report) {
   };
 }
 
-export function createRoomUI({notice,t,session,send,network,inputReport,transport}) {
+export function createRoomUI({notice,t,session,send,network,inputReport,transport,roster,createOperatorPicker}) {
   const panel=notice.querySelector('#private-panel');
   const guard=document.createElement('div');
   guard.hidden=true;
@@ -108,6 +108,8 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
   panel.querySelector('#private-invite').prepend(inviteLabel);
   const find=id=>card.querySelector('#room-'+id);
   const name=find('name'), team=find('team'), ready=find('ready'), path=find('path');
+  const picker=createOperatorPicker(roster,operator=>edit({operator}),window.__G.events);
+  find('roster').before(picker.element);
   const countdown=find('countdown');
   const discovery=find('discovery'),toggle=find('internet'),stun=find('stun');
   function revealDiscovery(show){
@@ -707,6 +709,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       }
     }
     card.querySelector('.room-fields').hidden=!player || ended;
+    picker.show(ended ? null : player?.team,player?.operator,counting);
     find('sharing').hidden=!player || !canShare || ended;
     find('check').hidden=!format || ended;
     team.parentElement.hidden=!!format;
@@ -807,6 +810,11 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     },
     get enabled(){return !!lobby;},
     nickname(id){return lobby?.players.find(p=>p.seat===id)?.name;},
+    operator(id,team){
+      const selected=lobby?.players.find(p=>p.seat===id)?.operator;
+      const uniforms=roster[team];
+      return uniforms.includes(selected) ? selected : uniforms[Number(id.slice(4))%uniforms.length];
+    },
     pathText(info){return routeSummary(info);},
   };
 }

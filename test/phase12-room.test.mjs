@@ -197,7 +197,10 @@ test('releasing a reserved guest immediately replaces only its link and revokes 
 test('seat changes survive halftime and a released guest can be replaced at the rematch screen',t=>{
   const {host,join,open,advance,claim,deny,resume}=fixture(t,{ops:1,mrc:1,bots:true});
   const opponent=join(1);
+  host.input({type:'lobby',operator:'c_squadron'});
   host.input(move(0,1));
+  host.input({type:'lobby',operator:'free_rifles'});
+  opponent.input({type:'lobby',operator:'navtac'});
   opponent.leave();
   host.input(ready);
   advance(3000);
@@ -206,12 +209,14 @@ test('seat changes survive halftime and a released guest can be replaced at the 
     advance(84);
     if(!swapped && actor(host,'MRC-0').team==='OPS'){
       assert.deepEqual(host.lobby.players.map(p=>p.team),['OPS','MRC']);
+      assert.equal(host.lobby.players[0].operator,'c_squadron');
       swapped=true;
     }
   }
   assert.ok(swapped);
   assert.equal(host.lobby.stage,'ended');
   assert.deepEqual(seats(host),['MRC-0','OPS-0']);
+  assert.deepEqual(host.lobby.players.map(p=>p.operator),['free_rifles','gi_7']);
   unavailable(host,move(0,1));
   host.input({type:'invite',slot:1});
   const first=open(claim(host.invite));
@@ -225,6 +230,7 @@ test('seat changes survive halftime and a released guest can be replaced at the 
   advance(3000);
   assert.equal(host.restart.match,2);
   assert.equal(actor(host,'MRC-0').team,'MRC');
+  assert.equal(host.lobby.players[0].operator,'free_rifles');
   assert.equal(actor(next,'OPS-0').team,'OPS');
 });
 

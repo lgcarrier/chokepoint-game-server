@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createFrimasSimulation, TICK_RATE, MAX_REWIND_TICKS, modes, seed } from './game.mjs';
 import { createLatency, shotTick, snapshotTicks } from './latency.mjs';
 import { createJournal, snapshot } from './snapshots.mjs';
+import { operatorRoster } from './operators.mjs';
 
 const tickMs = 1000/TICK_RATE;
 const inputLifetimeMs = 250;
@@ -154,7 +155,7 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
   const teamSizes=format && {OPS:format.ops,MRC:format.mrc};
   const roster=format ? customRoster(lobby.team ?? 'OPS',teamSizes) : modes.get(mode);
   const seats=roster.map((id,index)=>({
-    id,index,role:index===0?'host':'guest',name:'',ready:false,
+    id,index,role:index===0?'host':'guest',name:'',ready:false,operators:{},
   }));
   if (lobby) {
     seats[0].name=nickname(lobby.name ?? '');
@@ -194,12 +195,15 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
     const stage=startsAt!==undefined ? 'countdown' : status==='waiting' ? 'setup' : status;
     // At halftime the actor changes sides, but its seat and reconnect
     // token don't change. A rematch always uses the opening assignment.
-    const playing=format && status==='playing';
-    const players=seats.map(s=>({
-      role:s.role,name:s.name,seat:s.id,ready:s.ready,
-      team:playing ? game.state.players.find(p=>p.id===s.id).team : s.id.slice(0,3),
-      connected:!!s.client,reserveMs:reservation(s.index),...(format && {slot:s.index}),
-    }));
+    const players=seats.map(s=>{
+      const team=status==='playing' ? game.state.players.find(p=>p.id===s.id).team : s.id.slice(0,3);
+      const choices=operatorRoster[team];
+      const operator=s.operators[team] ?? choices[Number(s.id.slice(4))%choices.length];
+      return {
+        role:s.role,name:s.name,seat:s.id,ready:s.ready,team,operator,
+        connected:!!s.client,reserveMs:reservation(s.index),...(format && {slot:s.index}),
+      };
+    });
     return {type:'lobby',stage,match,seconds,players,...(format && {format,revision}),
       ...(status==='ended' && {score:game.state.score})};
   }
@@ -213,6 +217,7 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
     seat.token=undefined;
     seat.expires=0;
     seat.name='';
+    seat.operators={};
     seat.ready=false;
   }
   function assignSeat(sender,packet) {
@@ -267,6 +272,19 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
   }
   function configure(seat,packet) {
     if ('move' in packet || 'to' in packet || 'release' in packet) return assignSeat(seat,packet);
+    if ('operator' in packet) {
+      const {operator}=packet;
+      if (!lobby || Object.keys(packet).length!==2 ||
+          !(operatorRoster.OPS.includes(operator) || operatorRoster.MRC.includes(operator))) return false;
+      // A valid click can arrive after a team change or the final ready
+      // vote. Ignore it without changing either the assignment or votes.
+      const team=seat.id.slice(0,3);
+      if (status!=='waiting' || startsAt!==undefined || !operatorRoster[team].includes(operator) ||
+          seat.operators[team]===operator) return true;
+      seat.operators[team]=operator;
+      notify(lobbyState());
+      return true;
+    }
     if (!lobby || Object.keys(packet).length<2 ||
         Object.keys(packet).some(k=>!['type','name','team','ready'].includes(k)) ||
         ('name' in packet && typeof packet.name!=='string') ||
@@ -354,7 +372,7 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
   }
   function broadcast() {
     const events = journal.drain(game);
-    if (format && events.events.some(e=>e.type==='sideswap')) notify(lobbyState());
+    if (lobby && events.events.some(e=>e.type==='sideswap')) notify(lobbyState());
     for (const seat of seats) send(seat,events);
     observe(events);
   }
@@ -382,7 +400,10 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
       seconds=0;
     }
     resetControls(seat);
-    if (!token && seat.index!==0) seat.name='';
+    if (!token && seat.index!==0) {
+      seat.name='';
+      seat.operators={};
+    }
     revision++;
     Object.assign(seat,{client,token:randomUUID(),expires:Infinity,ready:false});
     client.send({type:'welcome',mode,seat:seat.id,...(lobby && {role:seat.role}),token:seat.token,hz:TICK_RATE,

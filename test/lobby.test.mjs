@@ -1,5 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
+import {dist} from '../src/game.mjs';
+import {operatorRoster} from '../src/operators.mjs';
 import {createPrivateRooms} from '../src/private.mjs';
 
 const profile=fields=>({type:'lobby',...fields});
@@ -7,6 +11,7 @@ const ready=profile({ready:true});
 const roles=lobby=>lobby.players.map(p=>p.role);
 const ids=lobby=>lobby.players.map(p=>p.seat);
 const votes=lobby=>lobby.players.map(p=>p.ready);
+const operators=lobby=>lobby.players.map(p=>p.operator);
 
 function fixture(t,mode='coop',options={}) {
   let clock=0;
@@ -46,9 +51,56 @@ test('only opted-in private rooms accept the lobby schema',()=>{
   let welcome;
   const host=rooms.connect({send(p){if (p.type==='welcome') welcome=p;}},{type:'create',mode:'coop'});
   assert.equal(host.input(ready),false);
+  assert.equal(host.input(profile({operator:'navtac'})),false);
   let last;
   rooms.connect({send(p){last=p;}},{type:'join',room:welcome.room,invite:welcome.invite});
   assert.equal(last.status,'playing');
+});
+
+test('operator choices match the built team rosters',async()=>{
+  const {OPS,MRC}=JSON.parse(await readFile(join(dist,'assets/vintage/roster.json'),'utf8'));
+  assert.deepEqual(operatorRoster,{OPS,MRC});
+});
+
+test('only the owner can pick a team operator and only during setup',t=>{
+  const f=fixture(t,'versus');
+  const {host,advance}=f;
+  const guest=f.guest(),watch=f.spectator();
+  const pick=operator=>profile({operator});
+  assert.deepEqual(operators(host.lobby),['gi_7','red_cell']);
+  for (const invalid of [null,'vip','NAVTAC','__proto__',['navtac'],42,{}])
+    assert.equal(host.input(pick(invalid)),false);
+  for (const extra of [{name:'Alias'},{seat:'MRC-1'},{team:'OPS'},{ready:true}])
+    assert.equal(guest.input({...pick('cold_front'),...extra}),false);
+  assert.ok(watch.input(pick('navtac')));
+  assert.equal(watch.error.code,'forbidden');
+  assert.deepEqual(operators(host.lobby),['gi_7','red_cell']);
+  host.input(ready);
+  assert.ok(host.input(pick('c_squadron')));
+  assert.ok(guest.input(pick('free_rifles')));
+  for (const peer of [host,guest,watch]) {
+    assert.deepEqual(operators(peer.lobby),['c_squadron','free_rifles']);
+    assert.deepEqual(votes(peer.lobby),[true,false]);
+    assert.ok(peer.state.players.every(p=>!('operator' in p) && !('skin' in p)));
+  }
+  guest.input(profile({team:'OPS'}));
+  assert.ok(guest.input(pick('cold_front'))); // Stale Mercs click.
+  assert.deepEqual(operators(host.lobby),['jackal_crew','sonder_9']);
+  guest.input(pick('navtac'));
+  host.input(profile({team:'OPS'}));
+  assert.deepEqual(operators(host.lobby),['c_squadron','free_rifles']);
+  guest.leave();
+  const back=f.resume(guest);
+  assert.deepEqual(operators(back.lobby),['c_squadron','free_rifles']);
+  host.input(ready);
+  back.input(ready);
+  assert.ok(back.input(pick('cold_front')));
+  assert.equal(host.lobby.stage,'countdown');
+  assert.deepEqual(operators(host.lobby),['c_squadron','free_rifles']);
+  advance(3000);
+  assert.ok(host.input(pick('navtac')));
+  assert.deepEqual(operators(watch.lobby),['c_squadron','free_rifles']);
+  assert.equal(host.state.players.find(p=>p.id==='OPS-0').money,800);
 });
 
 test('trusted names, team changes, countdown cancellation and spectator restrictions',t=>{
@@ -180,13 +232,22 @@ test('a complete scripted Frimas match can replay in the same room with the same
   const f=fixture(t);
   const {host,advance}=f;
   const guest=f.guest(), observer=f.spectator();
+  guest.input(profile({operator:'navtac'}));
   host.input(ready);
   guest.input(ready);
   advance(3000);
   assert.ok(guest.input({type:'input',seq:45,input:{buy:'ballistic_vest'}}));
   // Advance real rounds including halftime. The room caps work at five
   // authoritative ticks per turn, independent of the virtual clock.
-  for (let i=0;i<90_000 && host.lobby.stage==='playing';i++) advance(84);
+  let switched=false;
+  for (let i=0;i<90_000 && host.lobby.stage==='playing';i++) {
+    advance(84);
+    if (!switched && host.state.players.find(p=>p.id==='OPS-0').team==='MRC') {
+      assert.deepEqual(operators(observer.lobby),['jackal_crew','red_cell']);
+      switched=true;
+    }
+  }
+  assert.ok(switched);
   assert.equal(host.lobby.stage,'ended');
   assert.equal(host.state.phase,'matchEnd');
   assert.deepEqual(host.lobby.score,host.state.score);
@@ -208,6 +269,7 @@ test('a complete scripted Frimas match can replay in the same room with the same
     assert.deepEqual(peer.order,['restart','lobby','state']);
     assert.equal(peer.lobby.match,2);
     assert.equal(peer.lobby.stage,'playing');
+    assert.deepEqual(operators(peer.lobby),['gi_7','navtac']);
     assert.equal(peer.state.tick,0);
     assert.equal(peer.state.round,1);
     assert.deepEqual(peer.state.score,{OPS:0,MRC:0});

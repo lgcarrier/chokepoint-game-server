@@ -318,7 +318,7 @@ function hideActor(actor) {
     observation:undefined,weapon:null,ammo:{},networkShot:undefined,networkEquipment:null});
 }
 
-export function createSnapshotRoster(state,remote,nickname) {
+export function createSnapshotRoster(state,remote,nickname,operator) {
   const pool=new Map(state.players.map(actor=>[actor.id,actor]));
   const roster=new Map(pool);
   // Keep controller flags separate. Otherwise the native game would
@@ -359,13 +359,15 @@ export function createSnapshotRoster(state,remote,nickname) {
       const ammo = player.ammo ?? player.observation?.ammo ?? {[player.weapon]:{ammo:player.magazine ?? 0,reserve:0,silenced:!!player.silenced}};
       Object.assign(actor,player,{human:false,networkHuman:player.human,ammo,
         observation:player.observation,pitch:player.pitch ?? 0});
+      // Uniforms travel in the lobby, independent of the gameplay snapshots.
+      if (operator) actor.skin=operator(player.id,player.team);
     }
     return fresh;
   }
   return {roster,radarPlayers,radarState,sync};
 }
 
-export async function createView(playing,config,menuOpen,nickname) {
+export async function createView(playing,config,menuOpen,nickname,operator) {
   const game = await ready();
   const rules = await import('/engine/combat/firearms.js');
   const {createGrenadeSimulation} = await import('/engine/simulation/equipment.js');
@@ -375,7 +377,7 @@ export async function createView(playing,config,menuOpen,nickname) {
   const observer=createObserver(playing,game,window.__spectator,nickname);
   const state = game.matchRounds.state;
   const remote=createRemoteMotion(window.CZ.movement.tuck);
-  const {roster,radarPlayers,radarState,sync}=createSnapshotRoster(state,remote,nickname);
+  const {roster,radarPlayers,radarState,sync}=createSnapshotRoster(state,remote,nickname,operator);
   let current, local, received, interval;
   const {createTacticalRadar}=await import('/engine/radar.js');
   const feedback=window.CZ.createSpectatorFeedback(playing,game.camera);
