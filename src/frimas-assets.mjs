@@ -10,11 +10,11 @@ function allow(directory,names,extension='') {
 const scripts=(directory,names)=>allow(directory,names,'.js');
 
 allow('',`
-  chokepoint.html crossing.css crossing.js game-bridge.css game-bridge.js gameplay-format.js
+  analytics.js chokepoint.html crossing.css crossing.js game-bridge.css game-bridge.js gameplay-format.js
   gameplay-store.js map-language.js match-rules.js mods.js registry.json
 `);
 allow('/engine',`
-  audio.js defusal.js effects.js game.css gameplay.js identity.js interface.js match.js performance.js
+  analytics.js audio.js defusal.js effects.js game.css gameplay.js identity.js interface.js match.js performance.js
   physics.js player.js radar.js radio.js runtime.js shadows.js spectator.js start.js synthesis.js
   world.js
 `);

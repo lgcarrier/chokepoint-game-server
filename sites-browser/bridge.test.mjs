@@ -185,9 +185,11 @@ test('Failed RTC returns to Sites, retries with bounded delay and ignores stale 
     async setRemoteDescription(){this.answer=true}
     close(){this.closed=true}
   };
-  const {host,id}=await admitted(t);
-  let now=performance.now();
+  // Compare absolute deadlines. Subtracting a fractional clock reading
+  // from the rounded deadline can lose precision at the 30 s cap.
+  let now=268.003;
   t.mock.method(performance,'now',()=>now);
+  const {host,id}=await admitted(t);
   await host.negotiate(id);
   assert.deepEqual(peers[0].config,{iceServers:[]});
   function verify({dc}){
@@ -201,7 +203,7 @@ test('Failed RTC returns to Sites, retries with bounded delay and ignores stale 
   assert.equal(host.diagnostics().peerRoute,'Direct');
   peers[0].dc.onclose();
   assert.equal(host.diagnostics().peerRoute,'Sites');
-  assert.equal(host.retryAt-now,2500);
+  assert.equal(host.retryAt,now+2500);
   // Hold HTTP while advancing the RTC retry clock.
   host.count=4;
   now+=2499;
@@ -221,7 +223,7 @@ test('Failed RTC returns to Sites, retries with bounded delay and ignores stale 
   assert.equal(host.diagnostics().directDrops,1);
   host.attempts=20;
   host.disconnectRTC(true);
-  assert.equal(host.retryAt-now,30_000);
+  assert.equal(host.retryAt,now+30_000);
   host.leave();
   assert.equal(host.retryAt,0);
 });
