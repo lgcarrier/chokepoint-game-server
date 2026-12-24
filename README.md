@@ -229,3 +229,9 @@ The latency harness delays both directions of two browser WebSockets in FIFO ord
 ## Scope and limits
 
 The pilot caps private rooms at four and simultaneous WebSockets at twelve. These are resource limits, not measured capacity. Rooms run in one Node process and disappear on restart. There is no built-in account authentication, matchmaking, TLS termination or public listener. Trusted rooms transmit all ten poses and the bomb state. See [Choosing visibility](#choosing-visibility) for restricted versus. Multi-room load, packet loss and two-device internet playtesting remain open. Keep the development host port private. The simulation supports held aim on the two rifles with switchable optics. Shield purchases remain unavailable. The client uses the game's spectator weapon, first-person crosshair and tactical radar. The multiplayer scoreboard and equipment display read the server snapshots. Audio, feel and balance still need human playtesting.
+
+## Project credits
+
+The server loads the Frimas simulation from the [Chokepoint](https://github.com/lgcarrier/chokepoint-game) game build. Chokepoint began as an adaptation of [Saltline](https://claude.ai/artifact/BGY1SztrAYcJQHSsnHHGmp), a browser FPS demo by Felix Rieseberg created with Claude Fable 5.2. The [game’s third-party notices](https://github.com/lgcarrier/chokepoint-game/blob/main/THIRD_PARTY_NOTICES.md#saltline) describe the engine, procedural scenery and sound synthesis adapted from the demo.
+
+The lobby uses [uqr](https://github.com/unjs/uqr) to generate invitation codes. Its MIT notice is included in [the browser module](public/private.js) and [the lobby](public/lobby.html).
