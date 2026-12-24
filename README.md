@@ -1,13 +1,26 @@
 # Chokepoint match server
 
-The Phase 7 private match pilot runs Frimas Bomb Defusal (`frontenac/defusal`) in an authoritative Node process. Two browser windows join one 5v5 match. Eight scripted Tactical bots fill the other seats. Use the default server for local play or opt into a [temporary internet match](#play-over-the-internet) with a trusted friend and one optional read-only spectator.
+**[Play solo](https://chokepoint.aidaredevils.chatgpt.site/)** · **[Play multiplayer](https://chokepoint-multiplayer.aidaredevils.chatgpt.site/)** · [Player manual](https://github.com/lgcarrier/chokepoint-game/blob/main/docs/player-manual.md)
+
+Host a private game of Bomb Defusal on **Frimas** (`frontenac/defusal`) in your browser or on a Node.js server.
+
+| Host | Who can play | How to start |
+|---|---|---|
+| [Browser](sites-browser/README.md) | Co-op, Versus or [Custom teams](sites-browser/README.md#phase-11-custom-teams) with 1–5 seats per side and optional bot fill | Select **Play multiplayer**, then **Create private match**. Keep the host tab open. |
+| [Node.js](#run-a-match) | Two players and eight scripted bots in Co-op or Versus | Run the server locally. Open a second browser window or [invite a friend over the internet](#play-over-the-internet). |
+
+The multiplayer link opens the public lobby. Matches are private. Send each guest their own single-use invitation link. In the browser lobby, choose your operator and select **Ready**.
+
+[Run a match](#run-a-match) · [Game source](https://github.com/lgcarrier/chokepoint-game) · [Bot training](https://github.com/lgcarrier/chokepoint-game-ml) · [Controls](#controls) · [Verify](#verify)
 
 ## Run a match
 
-Use Node 22.4 or newer. Keep the official game checkout beside this repository. Build the matching Phase 7 game, then start the server. Restart between matches after updating either checkout. A restart closes every room.
+Use Node.js 22.4 or later. Clone the game and server into the same parent directory. If you already have both checkouts, skip the two clone commands and start in their parent directory.
 
 ```sh
-cd ~/Developer/chokepoint-game
+git clone https://github.com/lgcarrier/chokepoint-game.git
+git clone https://github.com/lgcarrier/chokepoint-game-server.git
+cd chokepoint-game
 npm run build
 cd ../chokepoint-game-server
 npm ci
@@ -50,10 +63,9 @@ The host listens on IPv4 loopback. The default port is 8769. Set `PORT` to chang
 
 ## Play over the internet
 
-Keep the two sibling checkouts, build the game and install dependencies as above. For a temporary trial the host also needs [Cloudflare's cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/). The command accepts a `CLOUDFLARED` executable path, then looks for `.cache/cloudflared` in this checkout and finally checks PATH. The guest only needs a desktop browser with WebGL 2, cookies and JavaScript enabled.
+Build the game and install the server dependencies [as above](#run-a-match). Run the command below from `chokepoint-game-server`. For a temporary trial the host also needs [Cloudflare's cloudflared](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/downloads/). The command accepts a `CLOUDFLARED` executable path, then looks for `.cache/cloudflared` in this checkout and finally checks PATH. The guest only needs a desktop browser with WebGL 2, cookies and JavaScript enabled.
 
 ```sh
-cd ~/Developer/chokepoint-game-server
 npm run internet
 ```
 
@@ -63,7 +75,7 @@ npm run internet
 4. Your friend opens the link, chooses a language and clicks **Join match**. Allow time for the first load. Local checks saw roughly 84–87 MB of source resources, depending on language and actions. The host's upload speed and tunnel quality affect loading. The game starts when both sockets are ready. Use the same browser profile to reconnect. The 30-second reservation starts on detected disconnect after joining.
 5. Press **I** to replace a guest after the reservation expires or to end the match. To shut down the whole temporary host use Ctrl+C or run `npm run internet:stop` in another terminal in this directory with the same `PORT`. The connector also stops after two hours without a room. A restart creates a new guest hostname and discards all rooms.
 
-The Mac remains the authoritative server. Cloudflare terminates HTTPS and relays [WebSocket traffic](https://developers.cloudflare.com/network/websockets/). The temporary URL is meant for development trials. A tunnel interruption, sleep or process exit can disconnect both players. There is no automatic match persistence or built-in account identity check. Each link is a bearer credential for one trusted recipient. Keep links out of public messages, screenshots, issue reports and logs.
+Your computer runs the match simulation. Cloudflare terminates HTTPS and relays [WebSocket traffic](https://developers.cloudflare.com/network/websockets/). The temporary URL is meant for development trials. A tunnel interruption, sleep or process exit can disconnect both players. There is no automatic match persistence or built-in account identity check. Each link is a bearer credential for one trusted recipient. Keep links out of public messages, screenshots, issue reports and logs.
 
 ### Guest access
 
@@ -75,7 +87,7 @@ The Mac remains the authoritative server. Cloudflare terminates HTTPS and relays
 
 ### Hosting alongside Sites
 
-The solo game and multiplayer each have a separate private ChatGPT Site. For the current friends-only version, see [the browser host](sites-browser/README.md). A guest needs both Site access and a room invitation. The multiplayer Site uses its own relay and an in-browser simulation. The Node deployment example below is an independent configuration for operators running their own server.
+The hosted multiplayer game runs the simulation in a [Web Worker in the host’s browser](sites-browser/README.md). The [Sites relay](sites-relay/README.md) carries messages when a direct connection is unavailable. The example below is for operators who want to run a separate Node.js server.
 
 For an always-on private trial, use a dedicated Node process with a matching game build. This example uses a placeholder hostname and assumes the server and official game are installed as sibling directories on the same machine. Keep releases immutable during a match. Stop admitting new matches and let current players finish before upgrading both checkouts together. No Cloudflare tunnel is required for this configuration.
 
@@ -90,7 +102,7 @@ CHOKEPOINT_GUEST_ORIGIN=https://play.example.com CHOKEPOINT_GUEST_PORT=8770 PORT
 3. Verify a fresh guest sees only the invitation screen, then try a player link in a separate profile. Check admission, bot takeover, reconnect, denial of an already used link and spectator revocation. Test limited versus separately. Verify solo can launch while the match host is stopped. Test on two actual networks before relying on the service.
 4. Start with one room. Record server tick p99, effective Hz, missed ticks, CPU, memory, traffic, reconnections and snapshot age. Benchmark on the intended hardware before increasing concurrency. A restarted process loses rooms and invalidates grants. Keep the previous pair of releases for rollback when the host is empty.
 
-Budget examples include a [DigitalOcean Basic VM](https://www.digitalocean.com/pricing/droplets) with 2 GiB of memory and one or two virtual CPUs at USD 12 or 18 per month before extras. These are candidates for a trial. Capacity is unverified. Based on the Phase 7 accelerated runs, two player streams together used about 0.94 GB per hour for trusted co-op and 0.60 GB for limited versus in outbound JSON. Add asset downloads, spectators, framing and TLS overhead. The Mac and temporary tunnel remain sufficient for short trials.
+Based on the Phase 7 accelerated runs, two player streams together used about 0.94 GB per hour for trusted co-op and 0.60 GB for limited versus in outbound JSON. Add asset downloads, spectators, framing and TLS overhead. For a short trial, you can use your own computer and a temporary tunnel.
 
 ### Controls
 
@@ -153,12 +165,12 @@ On loopback the older `{"type":"join","mode":"coop"}` and `versus` requests sele
 
 ### Play
 
-- Send e.g. `{"type":"input","seq":1,"input":{"forward":1,"yaw":0,"fire":true}}`. Each sequence increases per connection. See the game controller API in `docs/frimas-headless.md` in the sibling checkout for field definitions. Stale sequences are ignored. The server validates each command against the assigned seat, then checks the full frame in the engine. The browser samples at 60 Hz. The queue holds up to six pending commands. When commands bunch up, identical held controls can be coalesced. A held input expires after 250 ms. Buy, drop and weapon selection are never repeated automatically.
+- Send e.g. `{"type":"input","seq":1,"input":{"forward":1,"yaw":0,"fire":true}}`. Each sequence increases per connection. See the [game controller API](https://github.com/lgcarrier/chokepoint-game/blob/main/docs/frimas-headless.md#phase-2-human-controllers) for field definitions. Stale sequences are ignored. The server validates each command against the assigned seat, then checks the full frame in the engine. The browser samples at 60 Hz. The queue holds up to six pending commands. When commands bunch up, identical held controls can be coalesced. A held input expires after 250 ms. Buy, drop and weapon selection are never repeated automatically.
 - The room advances one fixed 1/60 s step at a time from a monotonic clock, with up to five catch-up steps per event loop pass. It sends a full presentation snapshot at 20 Hz, including the last applied sequence, server tick, score, poses, objective, events and the recipient's own equipment. Clients interpolate motion and show local camera turns immediately. The authoritative server resolves movement, firing, damage, equipment and round transitions.
 - An eliminated player receives `observation` loadouts for teammates only. The invited spectator receives these for both teams. The camera uses the game’s existing spectator renderer and local controls. The server sends no player acknowledgments or prediction state to the viewer and rejects gameplay messages from that socket.
 - Private player snapshots include `peerReserveMs`. A connected peer has value `null`, an unreserved seat has zero and a disconnected player has the remaining reservation time in milliseconds.
 
-## Phase 4 input and timing
+## Input and timing
 
 At 60 Hz the browser transmits a sequence, movement and action inputs, and the tick of the last rendered remote scene. For example, `{"type":"input","seq":551,"viewTick":538.25,"input":{"forward":1,"fire":true}}` carries intent. The server decides which player acts, which queued command applies and when the world advances.
 
@@ -167,7 +179,7 @@ At 60 Hz the browser transmits a sequence, movement and action inputs, and the t
 - Each recipient gets its own movement checkpoint, including velocity, crouch, held jump, last safe location, fall state and eye smoothing. Other players receive only the public pose.
 - The local browser immediately steps the shared game movement controller against the built map. It assumes the most recently observed equipment and human blockers. Other actors remain interpolated between snapshots. Firing, damage, health, ammunition, purchases and objective progress are authoritative.
 - At each snapshot, discard acknowledged commands, restore the complete checkpoint and replay each outstanding movement step once. The 20 Hz snapshot clock and 60 Hz simulation are independent of display refresh.
-- The corrected physics pose takes effect immediately. Small visual residuals decay exponentially over 45 ms. Residuals greater than 75 cm snap immediately. Round changes, death, visibility loss and reconnection clear stale prediction. If 32 inputs are still pending the client pauses prediction until a covering acknowledgement arrives.
+- The corrected physics pose takes effect immediately. Small visual residuals decay exponentially over 45 ms. Residuals greater than 75 cm snap immediately. Round changes, death, visibility loss and reconnection clear stale prediction. When connected to a Node.js server, the client pauses prediction at 32 pending inputs until a covering acknowledgement arrives. On Sites, the [client](public/reconciliation.js) can raise this limit to 48 based on observed latency.
 
 ### Lag compensation
 
@@ -182,6 +194,8 @@ This Phase 5 mode exposes the host launcher as well as guest pages. Use it only 
 Forward the whole origin to the same Node process, including WebSocket upgrades for `/socket`. Keep the original Host header and WebSocket Origin, and preserve fragments through any login flow. The server ignores forwarded headers for origin decisions. Use a dedicated origin for this trusted group. Origin checks alone do not authenticate users. Keep the development host off the public internet.
 
 ## Verify
+
+Run these checks in `chokepoint-game-server` after building the game and installing dependencies. The browser checks use Google Chrome. Run the soak separately from browser benchmarks so they do not compete for CPU time.
 
 ```sh
 npm test
@@ -202,7 +216,15 @@ npm run test:latency
 npm run test:latency -- --stall 100
 ```
 
-The Phase 7 browser check uses separate English and French Chrome profiles. It covers restricted versus, the scoreboard, a server-confirmed purchase, diagnostics, host recovery, match closure and a stale page that must stop before connecting. The regular Node tests also exercise two players at 50, 100 and 200 ms RTT with jitter, blocked releases, a 400 ms upstream stall and a 650 ms downstream stall. These delays simulate ordered delivery over a stalled connection.
+For the hosted multiplayer code, run the [browser host and relay checks](sites-browser/README.md#build-and-test) locally.
+
+```sh
+node --test sites-browser/*.test.mjs sites-relay/*.test.mjs
+node sites-browser/build.mjs
+node sites-browser/test.mjs
+```
+
+The `test:phase7` browser check uses separate English and French Chrome profiles. It covers restricted versus, the scoreboard, a server-confirmed purchase, diagnostics, host recovery, match closure and a stale page that must stop before connecting. The regular Node tests also exercise two players at 50, 100 and 200 ms RTT with jitter, blocked releases, a 400 ms upstream stall and a 650 ms downstream stall. These delays simulate ordered delivery over a stalled connection.
 
 `npm run test:soak` advances one room at a time for 1,800 simulated seconds each in co-op and limited versus. Use `-- --seconds 18` for a quick check. It drives both seats with generated controls, cycles bot handoffs, rotates reconnect tokens and checks snapshot continuity. The ignored JSON report in `output/` includes per-seat payload rates and p50/p95/p99/max times. Input handling, game ticks and JSON serialization are included in the turn time. Browser rendering, WebSocket framing, TLS and real network delays are excluded. Test real clocks and multiple rooms separately.
 
@@ -228,7 +250,7 @@ The latency harness delays both directions of two browser WebSockets in FIFO ord
 
 ## Scope and limits
 
-The pilot caps private rooms at four and simultaneous WebSockets at twelve. These are resource limits, not measured capacity. Rooms run in one Node process and disappear on restart. There is no built-in account authentication, matchmaking, TLS termination or public listener. Trusted rooms transmit all ten poses and the bomb state. See [Choosing visibility](#choosing-visibility) for restricted versus. Multi-room load, packet loss and two-device internet playtesting remain open. Keep the development host port private. The simulation supports held aim on the two rifles with switchable optics. Shield purchases remain unavailable. The client uses the game's spectator weapon, first-person crosshair and tactical radar. The multiplayer scoreboard and equipment display read the server snapshots. Audio, feel and balance still need human playtesting.
+The Node.js server caps private rooms at four and simultaneous WebSockets at twelve. These are resource limits, not measured capacity. Rooms run in one Node process and disappear on restart. There is no built-in account authentication, matchmaking, TLS termination or public listener. Trusted rooms transmit all ten poses and the bomb state. See [Choosing visibility](#choosing-visibility) for restricted versus. Multi-room load, packet loss and two-device internet playtesting remain open. Keep the development host port private. The simulation supports held aim on the two rifles with switchable optics. Shield purchases remain unavailable. The client uses the game's spectator weapon, first-person crosshair and tactical radar. The multiplayer scoreboard and equipment display read the server snapshots. Audio, feel and balance still need human playtesting.
 
 ## Project credits
 
