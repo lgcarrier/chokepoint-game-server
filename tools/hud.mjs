@@ -70,9 +70,9 @@ async function hud(page) {
     return parts && center[3]===255 && center[0]>230 && center[1]>230 && center[2]>230;
   },null,{timeout:5000});
   stage='control guide and radar overview';
-  await page.keyboard.down('F1');
+  await page.keyboard.down('F4');
   try { await page.locator('#cp-local .local-help').waitFor({state:'visible',timeout:2000}); }
-  finally { await page.keyboard.up('F1'); }
+  finally { await page.keyboard.up('F4'); }
   await page.locator('#cp-local .local-help').waitFor({state:'hidden',timeout:2000});
   const wide=page.locator('#cp-local .tactical-radar[data-zoom="overview"]');
   await page.keyboard.down('Alt');

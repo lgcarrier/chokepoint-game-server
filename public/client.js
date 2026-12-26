@@ -1,7 +1,11 @@
 // This entry point is injected only for multiplayer. It owns the
 // controls before spectator.js registers its shortcuts in the capture phase.
 import { MATCH_ROUND_CONFIG } from '/engine/rules/config.js';
-import * as roundRules from '/engine/rules/simulation.js';
+import {roundBuyItems} from '/engine/rules/simulation.js';
+import {roundConfig} from '/engine/simulation/round.js';
+import {createBuyMenu} from '/engine/buy-menu.js';
+import {createSlotPicker, mountSwitchSettings, prefs} from '/engine/combat/slots.js';
+import {createNetworkRadio} from '/engine/radio-ui.js';
 import { privateMatch } from './private.js';
 import { createSocket, createRoomUI } from './connection.js';
 import { createView } from './view.js';
@@ -45,7 +49,7 @@ root.innerHTML = `
     </div>
     <div class="cp-match-corner"></div>
     <div class="match-player-info">
-      <div class="local-money"></div>
+      <button type="button" class="cp-match-money" hidden></button>
       <div class="match-vitals">
         <span class="match-vital"><svg class="match-icon"><use href="/assets/hud/symbols.svg#medkit"/></svg><b></b></span>
         <span class="match-vital"><svg class="match-icon"><use href="/assets/hud/symbols.svg#vest"/></svg><b></b></span>
@@ -62,9 +66,9 @@ root.innerHTML = `
     <div class="local-help" hidden></div>
     <span class="local-mouse"></span>
     <output class="local-network" aria-live="off" hidden></output>
-    <section class="local-shop" role="dialog" aria-label="${t('Armory','Armurerie')}" hidden>
-      <header><strong></strong><button type="button">${t('Close','Fermer')} · P</button></header>
-      <div class="local-guns"></div>
+    <p class="local-feedback" role="status" hidden></p>
+    <section class="local-settings" role="dialog" aria-label="${t('Settings','Réglages')}" hidden>
+      <header><strong>${t('Settings','Réglages')}</strong><button type="button">${t('Close','Fermer')} · F3</button></header>
     </section>
   </div>`;
 
@@ -82,35 +86,45 @@ function sendControl(packet) {
   if (socket?.readyState===WebSocket.OPEN) socket.send(JSON.stringify(packet));
 }
 const session=privateMatch({mode,root,notice,t,release,sites,send:sendControl});
-const active = () => connection === 'playing' && shop.hidden && me?.alive && !document.hidden && !session?.managing;
+const settings=el('.local-settings');
+const menuOpen=()=>buyMenu.open || !settings.hidden || !!session?.managing;
+const active = () => connection === 'playing' && !menuOpen() && me?.alive && !document.hidden;
 const viewer=()=>session?.role==='spectator';
 const flyingKeys=new Set(['KeyW','KeyA','KeyS','KeyD','KeyE','KeyQ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
 const grenades = ['frag_grenade','stun_grenade','smoke_grenade'];
 const buys = {
-  KeyB:'autobuy', KeyN:'rebuy', Digit7:grenades[0], Digit8:grenades[1], Digit9:grenades[2],
-  Digit0:'defusal_kit', Comma:'primammo', Period:'secammo',
+  KeyN:'rebuy', Digit7:grenades[0], Digit8:grenades[1], Digit9:grenades[2],
+  Digit0:'defusal_kit',
 };
 
 const playerHelp=[
   ['Tab',t('Team stats','Tableau des scores')], ['M / Alt',t('Radar mode / overview','Mode du radar / vue d’ensemble')],
   ['WASD',t('Move','Se déplacer')], [t('Shift','Maj'),t('Walk','Marcher')],
-  ['C / Ctrl',t('Crouch','S’accroupir')], [t('Space','Espace'),t('Jump','Sauter')],
+  ['Ctrl',t('Crouch','S’accroupir')], [t('Space','Espace'),t('Jump','Sauter')],
   ['← ↑ ↓ →',t('Aim','Viser')], [t('LMB / Enter','Clic G / Entrée'),t('Fire','Tirer')],
   [t('Hold RMB','Maintenir le clic droit'),t('Aim · Tap for sniper zoom','Viser · Clic pour la lunette de précision')],
   ['T',t('Suppressor / burst / scope','Silencieux / rafale / lunette')], ['R',t('Reload','Recharger')],
   ['E',t('Use · Plant · Defuse','Utiliser · Poser · Désamorcer')],
-  ['G / H',t('Drop weapon / C4','Lâcher arme / C4')],
   ['1 / 2 / 3',t('Primary / Pistol / Knife','Principale / Pistolet / Couteau')],
-  ['4 / 5 / 6',t('Hold frag / flash / smoke, release to throw','Tenir frag / flash / fumée, relâcher pour lancer')],
-  ['P / F2',t('Armory / Network stats','Armurerie / Réseau')],
-  ['B / N',t('Auto-buy / Re-buy','Achat auto / Racheter')],
+  ['4 / 5',t('Cycle grenades · Hold fire to prime / C4','Grenades · Maintenir le tir pour dégoupiller / C4')],
+  [t('Wheel / Q','Molette / Q'),t('Cycle inventory / Last item','Parcourir l’inventaire / Dernier objet')],
+  ['Z / X / C',t('Radio · Tab + R to mute','Radio · Tab + R pour couper le son')],
+  ['B / O',t('Buy menu / Equipment','Menu d’achat / Équipement')],
+  ['F1 / F2',t('Auto-buy / Re-buy','Achat auto / Racheter')],
+  ['F3 / F6',t('Settings / Network stats','Réglages / Réseau')],
   ['7 / 8 / 9',t('Buy frag / flash / smoke','Acheter frag / flash / fumée')],
   ['0',t('Buy defusal kit','Acheter une trousse')], [', / .',t('Buy primary / pistol ammo','Acheter munitions / pistolet')],
 ];
 function showHelp(pressed) {
   help.hidden=!pressed || !board.hidden;
   if (help.hidden) return;
-  const controls=me?.alive ? playerHelp : [
+  const controls=me?.alive ? [...playerHelp,[
+    (Object.values(prefs).includes('KeyG') ? '' : 'G, ')+t('Backspace / H','Retour arrière / H'),
+    t('Drop weapon / C4','Lâcher arme / C4'),
+  ],[
+    prefs.ping==='Mouse1' ? t('Middle click','Clic du milieu') : prefs.ping?.replace(/^Key/,'') || '—',
+    t('Contextual ping','Signal contextuel'),
+  ]] : [
     [t('Space / Shift + Space','Espace / Maj + Espace'),t('Next / previous player','Joueur suivant / précédent')],
     ['V',t('Change camera','Changer de caméra')],
     [t('Drag / scroll','Glisser / molette'),t('Orbit / zoom','Pivoter / zoomer')],
@@ -202,50 +216,104 @@ function updateNetwork(now) {
   meterAt=now;
 }
 
-const shop=el('.local-shop');
-function closeShop() {
-  if (shop.hidden) return;
-  shop.hidden=true;
-  root.focus({preventScroll:true});
+const picker=createSlotPicker({root,loadout:()=>me,active:()=>me?.weapon,
+  equip:id=>sample({weapon:id}),hasBomb:()=>state?.objective?.carrier===me?.id});
+const radio=createNetworkRadio({playing,board,send:command=>sample({radio:command}),
+  state:()=>state,me:()=>me,active,nickname,seatLabel});
+const shopConfig=roundConfig(MATCH_ROUND_CONFIG,{
+  mode:'defusal',firearms:Object.keys(MATCH_ROUND_CONFIG.items),
+});
+const money=el('.cp-match-money'), feedback=el('.local-feedback');
+const orders=new Map();
+let feedbackTimer, resumeShop=true, escapeHeld=false;
+function notify(message,seconds) {
+  write(feedback,message);
+  feedback.hidden=false;
+  clearTimeout(feedbackTimer);
+  feedbackTimer=setTimeout(()=>{feedback.hidden=true;},seconds*1000);
 }
-function toggleShop() {
-  if (!shop.hidden) return closeShop();
-  if (!active() || me.canBuy===undefined) return;
+function orderItem(input) {
+  if (!me?.canBuy) return false;
+  const seq=send(input);
+  if (!seq) return false;
+  return new Promise(resolve=>orders.set(seq,{input,resolve}));
+}
+function cancelOrders() {
+  for (const order of orders.values()) order.resolve(null);
+  orders.clear();
+  feedback.hidden=true;
+  escapeHeld=false;
+}
+function settleOrders(packet) {
+  for (const [seq,{input,resolve}] of orders) {
+    if (seq>packet.ack) break;
+    orders.delete(seq);
+    const quick=input.buy==='autobuy' || input.buy==='rebuy';
+    // Quick buys emit a receipt for each component, not a bundle receipt.
+    resolve(packet.events.some(event=>event.player===seat &&
+      event.type===(input.refund ? 'refund' : 'buy') &&
+      (quick || event.item===(input.buy || input.refund))));
+  }
+}
+function releaseForMenu() {
   release();
   if (locked()) document.exitPointerLock();
-  shop.hidden=false;
-  const title=shop.querySelector('strong'), list=shop.querySelector('.local-guns');
-  list.replaceChildren();
-  write(title,me.canBuy ? t('Armory','Armurerie')+'  ·  $'+me.money :
-    t('Return to spawn during buy time','Retournez au départ pendant la période d’achat'));
-  if (me.canBuy) {
-    for (const [id,offer] of Object.entries(MATCH_ROUND_CONFIG.items)) {
-      if (offer.purchasable===false || !['primary','secondary','armor','utility'].includes(offer.slot) ||
-          !['both',me.team].includes(offer.team) || ['ballistic_shield','flare','nvg'].includes(id)) continue;
-      const button=document.createElement('button'), name=document.createElement('span'), price=document.createElement('b');
-      button.type='button';
-      button.dataset.item=id;
-      name.textContent=itemName(id,true);
-      const owned=roundRules.atItemLimit(MATCH_ROUND_CONFIG,me,id);
-      const cost=roundRules.roundItemPrice(MATCH_ROUND_CONFIG,me,id);
-      button.disabled=owned || cost>me.money;
-      price.textContent=owned ? t('Owned','En main') : '$'+cost;
-      button.append(name,price);
-      button.onclick=()=>{
-        closeShop();
-        if (active() && me.canBuy) send({buy:id});
-      };
-      list.append(button);
-    }
-  }
-  (list.querySelector('button:enabled') ?? shop.querySelector('button')).focus({preventScroll:true});
 }
-shop.querySelector('button').onclick=closeShop;
+const buyMenu=createBuyMenu({
+  rounds:{
+    get human(){return me;},
+    get state(){return state;},
+    get canBuy(){return me?.canBuy;},
+    items:()=>roundBuyItems(shopConfig,me,{fillReserve:true}),
+    refundPrice:id=>me.refundPrices?.[id] ?? 0,
+    refund:id=>orderItem({refund:id}),
+    buy:(id,{fillReserve})=>orderItem(fillReserve && (id==='primammo' || id==='secammo')
+      ? {buy:id,fillReserve:true} : {buy:id}),
+  },
+  nameOf:p=>(p.human && nickname(p.id)) || p.team+' '+(Number(p.id.slice(4))+1),
+  unsupported:id=>id==='ballistic_shield' || id==='nvg',
+  notify,
+  denied:()=>window.__G?.audio?.emitGameplaySound?.({type:'buy_denied',source:me,local:true}),
+  onOpen() {
+    feedback.hidden=money.hidden=true;
+    releaseForMenu();
+  },
+  onClose(escape) {
+    if (!resumeShop || !active()) return;
+    if (escape) escapeHeld=true;
+    else captureMouse();
+  },
+});
+playing.append(buyMenu.element);
+money.onclick=()=>{if (active()) buyMenu.show();};
+function closeMenus(resume=true) {
+  resumeShop=resume;
+  buyMenu.close();
+  resumeShop=true;
+  if (!settings.hidden) {
+    settings.hidden=true;
+    if (resume && active()) captureMouse();
+  }
+}
+function toggleSettings() {
+  if (!settings.hidden) return closeMenus();
+  closeMenus(false);
+  releaseForMenu();
+  settings.hidden=false;
+  settings.querySelector('button').focus({preventScroll:true});
+}
+mountSwitchSettings(settings);
+el('.local-settings button').onclick=()=>closeMenus();
 
 function announce(next, headline='', detail='') {
   connection = next;
   root.dataset.connection = next;
-  if (next!=='playing') closeShop();
+  if (next!=='playing') {
+    closeMenus(false);
+    picker.reset();
+    radio.reset();
+    cancelOrders();
+  }
   session?.announce(next);
   roomUI?.display(next);
   playing.hidden = next !== 'playing';
@@ -296,12 +364,13 @@ function updateBoard() {
       for (const stat of [player.kills,player.deaths,player.points]) add(row,'td',stat);
     }
   }
+  radio.scoreboard();
 }
 function showBoard(show) {
   board.hidden=!show;
   view?.observer.stats.setAttribute('aria-expanded',String(show));
   view?.radar.overview('Tab',show);
-  if (show) { help.hidden=true; updateBoard(); }
+  if (show) { help.hidden=true; picker.hide(); radio.close(); updateBoard(); }
 }
 function spectatorKey(code,reverse) {
   if (code==='Space') view.observer.cycle(reverse ? -1 : 1);
@@ -334,11 +403,11 @@ function showHUD() {
   el('.match-clock').classList.toggle('urgent',planted);
   const phaseLabel = phase === 'roundEnd' ? (state.winner === 'draw' ? t('Draw','Nulle') :
     state.winner+' · '+t('Round won','Manche gagnée')) : !me ? '' : !alive ? t('Eliminated','Éliminé') :
-    freeze ? (me.canBuy===undefined ? t('Get ready · B to auto-buy','Préparez-vous · B pour achat auto') :
-      t('P · Armory    B · Auto-buy','P · Armurerie    B · Achat auto')) : '';
+    freeze ? t('B · Buy menu','B · Menu d’achat')+' '+t('O · Equipment','O · Équipement') : '';
   write(el('.cp-match-status'),phaseLabel);
   el('.cp-match-status').hidden = !phaseLabel;
   updateBoard();
+  radio.update();
   el('.match-player-info').hidden=el('.match-ammo').hidden=!alive;
   if (alive) showEquipment(objective);
   else {
@@ -351,17 +420,21 @@ function showHUD() {
 }
 function showEquipment(objective) {
   const mag = me.ammo?.[me.weapon];
-  const held = grenades.find((_,i)=>keys.has('Digit'+(4+i)) && me.grenades?.[grenades[i]]);
+  const held = grenades.includes(me.weapon) ? me.weapon : null;
   write(el('.match-vital b'),Math.max(0,Math.ceil(me.health)));
   el('.match-vital').classList.toggle('critical',me.health < 30);
   write(el('.match-vital:nth-child(2) b'),Math.ceil(me.armor));
   write(el('.match-kit'),objective.carrier === seat ? 'C4' : me.hasDefusalKit ? t('Kit','Trousse') : '');
-  write(el('.local-money'),'$'+me.money);
+  money.hidden=buyMenu.open || !(me.canBuy || !board.hidden);
+  write(money,'$'+Math.floor(me.money)+(me.canBuy ? t(' · B Buy',' · B Acheter') : ''));
   const reload = me.reload && t('Reloading','Recharge');
-  write(el('.match-ammo-cue'),held ? t('Release to throw','Relâcher pour lancer') : view.weaponView.switching ?
-    t('Switching suppressor','Réglage du silencieux') : reload || (mag?.burst ? t('Burst','Rafale') : ''));
-  putIcon(el('.cp-held i'),held || me.weapon,'stats',{suppressed:mag?.silenced});
-  write(el('.match-weapon-name'),itemName(held || me.weapon,true));
+  const cue=held ? (me.movement?.heldGrenade ? t('Release to throw','Relâcher pour lancer') :
+    t('Hold fire to prime','Maintenir le tir pour dégoupiller')) :
+    me.weapon==='c4' ? t('Hold E or fire to plant','Maintenir E ou le tir pour poser') : '';
+  write(el('.match-ammo-cue'),cue || (view.weaponView.switching ?
+    t('Switching suppressor','Réglage du silencieux') : reload || (mag?.burst ? t('Burst','Rafale') : '')));
+  putIcon(el('.cp-held i'),me.weapon,'stats',{suppressed:mag?.silenced});
+  write(el('.match-weapon-name'),itemName(me.weapon,true));
   write(el('.match-ammo-row b'),held ? me.grenades[held] : mag?.ammo ?? '');
   write(el('.match-ammo-row span'),!held && mag ? '/ '+mag.reserve : '');
   el('.cp-match-prompt').hidden = objective.actor !== seat || !objective.required;
@@ -371,17 +444,17 @@ function showEquipment(objective) {
   }
   write(el('.local-mouse'),mouseFallback ?
     t('Mouse to aim · Click to fire · Esc to release','Souris pour viser · Clic pour tirer · Échap pour libérer') :
-    t('Click to aim · Tab for scores · F1 for controls','Cliquer pour viser · Tab pour les scores · F1 pour les commandes'));
-  el('.local-mouse').hidden = locked() || !help.hidden || !board.hidden || !!session?.managing;
+    t('Click to aim · Tab for scores · F4 for controls','Cliquer pour viser · Tab pour les scores · F4 pour les commandes'));
+  el('.local-mouse').hidden = locked() || !help.hidden || !board.hidden || menuOpen();
 }
 
 const keys = new Set(), taps = new Set();
 const down = key => keys.has(key) || taps.has(key);
 const actions = new Set([
-  'KeyW','KeyS','KeyA','KeyD','KeyE','KeyR','KeyT','KeyG','KeyH','KeyC',
+  'KeyW','KeyS','KeyA','KeyD','KeyE','KeyR','KeyT','KeyG','KeyH','Backspace',
   'ArrowLeft','ArrowRight','ArrowUp','ArrowDown','ControlLeft','ControlRight',
-  'ShiftLeft','ShiftRight','Space','Enter','NumpadEnter','Tab','F1',
-  'Digit1','Digit2','Digit3','Digit4','Digit5','Digit6',...Object.keys(buys),
+  'ShiftLeft','ShiftRight','Space','Enter','NumpadEnter','Tab','F4',
+  ...Object.keys(buys),
 ]);
 function clearInput() {
   keys.clear();
@@ -392,10 +465,13 @@ function send(input) {
   if (me?.alive && connection === 'playing' && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 16384) {
     socket.send(JSON.stringify({type:'input',seq:++seq,input,viewTick:view.viewTick}));
     prediction.predict(seq,input);
+    return seq;
   }
 }
 function release() {
   clearInput();
+  picker.hide();
+  radio.close();
   help.hidden=true;
   mouseFallback=false;
   root.classList.remove('free-aim');
@@ -410,36 +486,42 @@ function turn(dx,dy) {
   look.pitch = Math.max(-Math.PI/2,Math.min(Math.PI/2,look.pitch-dy));
 }
 
-function sample() {
+function sample(command) {
   if (!active()) return;
   const input = {
     ...look,
     forward:Number(down('KeyW'))-Number(down('KeyS')),
     right:Number(down('KeyD'))-Number(down('KeyA')),
     walk:down('ShiftLeft') || down('ShiftRight'),
-    crouch:down('KeyC') || down('ControlLeft') || down('ControlRight'),
+    crouch:down('ControlLeft') || down('ControlRight'),
     jump:down('Space'), reload:down('KeyR'), interact:down('KeyE'),
-    fire:down('mouse0') || down('Enter') || down('NumpadEnter'),
+    fire:down('mouse0') || down('Enter') || down('NumpadEnter'), ...command,
   };
-  // Send edges for purchases and slot changes, held state for everything else.
+  // Send edges for purchases and drops, held state for everything else.
   // A short tap between two samples must still reach the host once.
   for (const key of taps) {
     if (buys[key]) input.buy = buys[key];
-    if (key === 'KeyG' || key === 'KeyH') input.drop = key === 'KeyG' ? 'weapon' : 'bomb';
-    if (key === 'Digit1' || key === 'Digit2') {
-      const slot = key === 'Digit1' ? 'primary' : 'secondary';
-      input.weapon = me.inventory.find(id=>MATCH_ROUND_CONFIG.items[id]?.slot === slot);
-    }
-    if (key === 'Digit3') input.weapon = 'combat_knife';
+    if (key === 'KeyG' || key === 'Backspace' || key === 'KeyH')
+      input.drop = key === 'KeyH' || me.weapon==='c4' ? 'bomb' : 'weapon';
   }
-  input.grenade = grenades.find((id,i)=>down('Digit'+(4+i)) && me.grenades?.[id]);
-  view.weaponView.intent(input,me,state,down('mouse2'),taps.has('KeyT'));
+  if (grenades.includes(me.weapon)) {
+    if (input.fire) input.grenade=me.weapon;
+    input.fire=false;
+  } else if (me.weapon==='c4') {
+    input.interact ||= input.fire;
+    input.fire=false;
+  } else view.weaponView.intent(input,me,state,down('mouse2'),taps.has('KeyT'));
   send(input);
   taps.clear();
 }
 for (const name of ['keydown','keyup']) {
   window.addEventListener(name, event=>{
     const code = event.code;
+    if (!settings.hidden && code!=='Escape' && code!=='F3') {
+      // Leave native select, checkbox and Tab behavior intact.
+      event.stopImmediatePropagation();
+      return;
+    }
     if (roomUI && event.target.id==='room-name' && code==='Enter' && !event.isComposing) {
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -454,20 +536,39 @@ for (const name of ['keydown','keyup']) {
       return;
     }
     if (connection==='playing' && !session?.managing && !event.metaKey && !event.altKey &&
-        (code==='F2' || (code==='KeyP' && me?.alive))) {
+        (code==='F6' || (code==='F3' && me?.alive))) {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (name==='keydown' && !event.repeat) {
-        if (code==='F2' && !meter.hidden && event.shiftKey && roomUI?.saveInputs()) return;
-        if (code==='KeyP') toggleShop();
+        if (code==='F6' && !meter.hidden && event.shiftKey && roomUI?.saveInputs()) return;
+        if (code==='F3') toggleSettings();
         else {meter.hidden=!meter.hidden;frames=0;meterAt=performance.now();}
       }
       return;
     }
-    if (!shop.hidden) {
-      if (code==='Escape') { event.preventDefault(); closeShop(); }
+    if (!settings.hidden) {
       event.stopImmediatePropagation();
-      if (name==='keyup') keys.delete(code);
+      if (code==='Escape' && name==='keydown') closeMenus();
+      return;
+    }
+    if (escapeHeld && code==='Escape') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (name==='keyup') {
+        escapeHeld=false;
+        if (active()) captureMouse();
+      }
+      return;
+    }
+    if (name==='keydown' && connection==='playing' && me?.alive && !session?.managing &&
+        !event.metaKey && !event.altKey && !event.ctrlKey &&
+        buyMenu.keydown(code==='KeyP' ? {code:'KeyB',repeat:event.repeat} : event)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (buyMenu.open) {
+      event.stopImmediatePropagation();
       return;
     }
     // Let the game's radar handle its own toggle, overview and drone keys.
@@ -488,6 +589,16 @@ for (const name of ['keydown','keyup']) {
       return;
     }
     if (session?.managing || connection !== 'playing') return;
+    if (name==='keydown' && radio.keydown(event)) {
+      picker.hide();
+      event.preventDefault();
+      return;
+    }
+    if (name==='keydown' && active() && board.hidden && picker.key(event)) {
+      event.preventDefault();
+      return;
+    }
+    if (code==='KeyG' && Object.values(prefs).includes(code)) return;
     if (!me?.alive && ['Space','KeyV','KeyH','KeyI'].includes(code)) {
       event.preventDefault();
       if (name==='keydown' && !event.repeat) spectatorKey(code,event.shiftKey);
@@ -499,7 +610,7 @@ for (const name of ['keydown','keyup']) {
     const pressed = name === 'keydown';
     if (pressed && !event.repeat) window.__G?.audio?.resume?.();
     if (code === 'Tab') { tabHeld=pressed; showBoard(pressed || pinned); return; }
-    if (code === 'F1') { showHelp(pressed); return; }
+    if (code === 'F4') { showHelp(pressed); return; }
     if (!pressed) keys.delete(code);
     else if (active() && !event.repeat) {
       keys.add(code);
@@ -515,19 +626,33 @@ function useMouseFallback() {
     root.classList.add('free-aim');
   }
 }
+function captureMouse(event) {
+  root.focus({preventScroll:true});
+  if (locked()) return;
+  pointer=event && {x:event.clientX,y:event.clientY};
+  useMouseFallback();
+  try { root.requestPointerLock?.()?.catch(useMouseFallback); }
+  catch { useMouseFallback(); }
+}
+window.addEventListener('wheel',event=>{
+  if (!active() || !board.hidden || !help.hidden || !picker.wheel(event)) return;
+  radio.close();
+  event.preventDefault();
+  event.stopImmediatePropagation();
+},{capture:true,passive:false});
 window.addEventListener('mousedown',event=>{
   if (event.target.closest?.('button,input,a') || !active()) return;
   event.preventDefault();
   event.stopImmediatePropagation();
   root.focus({preventScroll:true});
+  if (radio.mousedown(event)) return;
+  const confirm=event.button===0 && picker.confirm();
   if (!locked() && !mouseFallback) {
     if (event.button!==0 && event.button!==2) return;
-    pointer={x:event.clientX,y:event.clientY};
-    useMouseFallback();
-    try { root.requestPointerLock?.()?.catch(useMouseFallback); }
-    catch { useMouseFallback(); }
+    captureMouse(event);
     if (event.button===0) return;
   }
+  if (confirm) return;
   const key='mouse'+event.button;
   keys.add(key);
   taps.add(key);
@@ -552,17 +677,17 @@ document.addEventListener('mouseleave',()=>{
 });
 document.addEventListener('pointerlockerror',useMouseFallback);
 window.addEventListener('contextmenu',event=>event.preventDefault());
-window.addEventListener('blur',()=>{closeShop();release();});
+window.addEventListener('blur',()=>{escapeHeld=false;closeMenus(false);release();});
 document.addEventListener('pointerlockchange',()=>{
   if (!locked()) { if (me?.alive) release(); return; }
-  if (!me?.alive) return document.exitPointerLock();
+  if (!active()) return document.exitPointerLock();
   pointer=undefined;
   mouseFallback=false;
   root.classList.remove('free-aim');
 });
 document.addEventListener('visibilitychange',()=>{
   frames=0; meterAt=performance.now();
-  if (document.hidden) {closeShop();release();}
+  if (document.hidden) {closeMenus(false);release();}
   else socket?.wake?.();
 });
 if (sites) window.addEventListener('online',()=>socket?.wake?.());
@@ -579,9 +704,11 @@ function snapshot(packet) {
   state = packet;
   me = packet.players.find(p=>p.id===seat);
   if (viewer() ? seat!==null : !me) throw Error('Unexpected assigned seat');
-  if (!shop.hidden && me && !me.canBuy && shop.querySelector('[data-item]')) closeShop();
   if (reset || wasAlive!==!!me?.alive) {
-    closeShop();
+    closeMenus(false);
+    picker.reset();
+    radio.reset();
+    cancelOrders();
     clearInput();
     help.hidden=true;
     if (reset) feed.clear();
@@ -599,6 +726,9 @@ function snapshot(packet) {
     }
     prediction.reset();
   }
+  if (me?.alive) picker.sync();
+  settleOrders(packet);
+  buyMenu.update();
   if (document.hidden) prediction.reset();
   else if (me?.alive) prediction.reconcile(packet,me,sites);
   view.apply(packet,seat,reset);
@@ -776,8 +906,7 @@ function frame(now) {
     pump();
     updateNetwork(now);
     view.render(dt,me?.alive ? look : undefined,me?.alive ? prediction.sample(dt) : undefined,
-      active() && keys.has('mouse2') && !keys.has('KeyE') &&
-        !grenades.some((id,i)=>keys.has('Digit'+(4+i)) && me.grenades?.[id]));
+      active() && keys.has('mouse2') && !keys.has('KeyE') && !!me.ammo?.[me.weapon]);
   }
   requestAnimationFrame(frame);
 }
@@ -788,7 +917,7 @@ window.addEventListener('pagehide',()=>{
   socket?.close();
 });
 const operator=sites ? (id,team)=>roomUI.operator(id,team) : undefined;
-createView(playing,MATCH_ROUND_CONFIG,()=>session?.managing,nickname,operator).then(async result=>{
+createView(playing,MATCH_ROUND_CONFIG,menuOpen,nickname,operator).then(async result=>{
   view = result;
   view.observer.stats.onclick=toggleStats;
   // Import after the game initializes the shared movement definitions.

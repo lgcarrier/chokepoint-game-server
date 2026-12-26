@@ -130,17 +130,17 @@ try{
   await guest.click('#room-ready');
   await Promise.all([seat(host,'MRC-1','playing'),seat(guest,'OPS-0','playing')]);
   stage='guest input report';
-  await guest.keyboard.press('F2');
+  await guest.keyboard.press('F6');
   const meter=guest.locator('.local-network');
   await meter.filter({hasText:/Input p95 since joining|Délai p95 depuis la connexion/})
-    .filter({hasText:/Direct \d+ ms/}).filter({hasText:/Shift \+ F2|Maj \+ F2/}).waitFor();
+    .filter({hasText:/Direct \d+ ms/}).filter({hasText:/Shift \+ F6|Maj \+ F6/}).waitFor();
   check(await meter.evaluate(node=>{
     const r=node.getBoundingClientRect();
     return r.top>=0 && r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight;
   }));
   await capture(guest,'guest-input');
   const saving=guest.waitForEvent('download');
-  await guest.keyboard.press('Shift+F2');
+  await guest.keyboard.press('Shift+F6');
   const saved=await saving;
   check(saved.suggestedFilename()==='frimas-input.json' && await meter.isVisible());
   const raw=await readFile(await saved.path(),'utf8');
@@ -159,13 +159,13 @@ try{
       r.ackP50Ms<=r.ackP95Ms && r.ackP95Ms<=inputs.expiryMs :
       r.ackP50Ms===null && r.ackP95Ms===null);
   }
-  await guest.keyboard.press('F2');
+  await guest.keyboard.press('F6');
   check(await meter.isHidden());
   stage='host health';
   await host.waitForFunction(()=>window.__localMatch.state.phase==='live' && window.__localMatch.network.uploadBps>0);
-  await host.keyboard.press('F2');
+  await host.keyboard.press('F6');
   await host.locator('.local-network').filter({hasText:'Mbit/s'}).waitFor();
-  await host.keyboard.press('F2');
+  await host.keyboard.press('F6');
   await host.keyboard.press('i');
   await host.locator('#room-links').filter({hasText:'Flocon'}).waitFor();
   await host.locator('#room-links .shared-inputs').filter({hasText:/\d+ ms/}).waitFor();
@@ -181,7 +181,7 @@ try{
   check(peer.directSetupMs>=peer.directVerifyMs && peer.directVerifyMs>=0 && peer.directValidationFailures===0);
   check(!/candidate|address|nickname|credential|sdp|secret/i.test(body));
   stage='stats withdrawn during play';
-  await guest.keyboard.press('F2');
+  await guest.keyboard.press('F6');
   await meter.filter({hasText:/F8/}).waitFor();
   await guest.keyboard.press('F8');
   await host.locator('#room-links .no-inputs').waitFor();
@@ -191,7 +191,7 @@ try{
   check(!('guestInput' in clean.peers[0]));
   await guest.keyboard.press('F8');
   await host.locator('#room-links .shared-inputs').waitFor();
-  await guest.keyboard.press('F2');
+  await guest.keyboard.press('F6');
   stage='release disconnected player';
   // Keep this tab's old sessionStorage to exercise a fresh invitation
   // after the host revokes the previous return credential.

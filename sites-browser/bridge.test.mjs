@@ -94,10 +94,12 @@ test('Short fire, release and repeated inventory transactions survive held-pose 
   }
   input(1);input(2);input(3,{fire:true});input(4);input(5);
   input(6,{buy:'ammo'});input(7,{buy:'ammo'});
+  input(8,{refund:'secammo'});input(9,{refund:'secammo'});
+  input(10,{radio:'enemyspot'});input(11,{radio:'enemyspot'});
   const batch=await message(guest);
   await host.apply(batch);
   await host.apply(batch);
-  assert.deepEqual(sent.map(p=>p.seq),[2,3,5,6,7]);
+  assert.deepEqual(sent.map(p=>p.seq),[2,3,5,6,7,8,9,10,11]);
   assert.equal(sent[1].input.fire,true);
   assert.equal(sent[2].input.fire,false);
 });

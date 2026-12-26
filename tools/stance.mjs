@@ -150,7 +150,7 @@ async function check(player,watcher,id,key) {
 try {
   server=await startServer({port:0});
   await setup();
-  await check(guest,host,'OPS-1','c');
+  await check(guest,host,'OPS-1','ControlRight');
   await check(host,guest,'OPS-0','ControlLeft');
   assert.equal(errors,0);
 } catch(error) {

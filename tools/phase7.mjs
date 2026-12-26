@@ -21,6 +21,8 @@ async function open(locale) {
 }
 async function capture(p,label) {
   assert.ok(!await p.locator('#private-panel').isVisible());
+  // Allow the SVG atlas to paint after a purchase refreshes item rows.
+  await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
   await p.screenshot({path:out.pathname+'phase7-'+label+'.png'});
 }
 const options={waitUntil:'domcontentloaded',timeout:90000};
@@ -63,40 +65,174 @@ try {
       const self=state.players.find(p=>p.id===seat);
       const hidden=state.players.filter(p=>p.hidden);
       return state.fairPlay && self.canBuy && hidden.length===5 && hidden.every(p=>
-        !p.position && !p.weapon && !window.__G.scene.getObjectByName('Vintage operator · '+p.id)?.visible);
+        !p.position && !p.weapon && !p.economy && !window.__G.scene.getObjectByName('Vintage operator · '+p.id)?.visible);
     });
-    await p.keyboard.press('F2');
+    await p.keyboard.press('F6');
     await p.waitForFunction(()=>document.querySelector('.local-network').textContent.includes('RTT'));
     await p.keyboard.down('Tab');
     await p.locator('#cp-local .cp-match-scoreboard').waitFor();
     assert.equal(await p.locator('#cp-local .cp-match-scoreboard tr').count(),12);
+    const mute=p.locator('#cp-local .cp-radio-mute');
+    await p.keyboard.press('r');
+    assert.equal(await mute.getAttribute('aria-pressed'),'true');
+    await p.keyboard.press('r');
+    assert.equal(await mute.getAttribute('aria-pressed'),'false');
     await p.keyboard.up('Tab');
   }
-  stage='armory';
+  stage='shared buy menu';
+  const shop=a.locator('#cp-local .cp-match-shop');
+  const item=(menu,id)=>menu.locator('.cp-shop-item[data-item="'+id+'"]');
   await a.mouse.click(640,360);
-  await a.keyboard.press('p');
-  await a.locator('.local-shop').waitFor();
+  await a.keyboard.press('b');
+  await shop.waitFor();
+  assert.equal(await shop.locator('.cp-team-row').count(),4);
+  assert.ok((await shop.locator('.cp-team-row b').allTextContents()).every(v=>/^\$\d+$/.test(v)));
+  assert.equal(await shop.locator('.cp-shop-header h2').textContent(),'Buy menu');
+  assert.match(await shop.locator('.cp-shop-preview').innerText(),/Items in category/);
+  assert.deepEqual(await shop.locator('.cp-shop-actions kbd').allTextContents(),['F1','F2','B']);
+  const bounds=await shop.boundingBox();
+  assert.ok(bounds.x+bounds.width/2>640 && bounds.x+bounds.width<=1280);
   await capture(a,'armory');
-  assert.equal(await a.locator('.local-shop [data-item="kz_47"]').count(),0);
-  assert.ok(await a.locator('.local-shop [data-item="kestrel_m4"]').isDisabled());
-  await a.locator('.local-shop [data-item="falcon_50"]').click();
+  await a.keyboard.press('ArrowUp');
+  await a.keyboard.press('ArrowRight');
+  await item(shop,'ballistic_vest').waitFor();
+  assert.equal(await item(shop,'ballistic_shield').getAttribute('aria-disabled'),'true');
+  assert.equal(await item(shop,'nvg').getAttribute('aria-disabled'),'true');
+  await a.keyboard.press('Enter');
+  await item(shop,'ballistic_vest').and(shop.locator('.refundable')).waitFor();
+  assert.match(await shop.locator('.cp-shop-preview').innerText(),/After refund\s+\$800/);
+  assert.equal(await shop.locator('.cp-shop-funds').textContent(),'$150');
+  await capture(a,'equipment');
+  await a.keyboard.press('1');
+  await shop.locator('.cp-shop-funds').filter({hasText:'$800'}).waitFor();
+  await a.keyboard.press('8');
+  assert.match(await shop.locator('.cp-shop-feedback').innerText(),/Unavailable online/);
+  await a.keyboard.press('Backspace');
+  await a.keyboard.press('7');
+  await a.waitForFunction(()=>{
+    const {state,seat}=window.__localMatch;
+    const p=state.players.find(p=>p.id===seat);
+    return p.money===625 && p.ammo.rh_45_covert.reserve===100;
+  });
+  await a.keyboard.press('7');
+  await shop.locator('.cp-shop-funds').filter({hasText:'$800'}).waitFor();
+  await a.keyboard.press('4');
+  assert.equal(await item(shop,'kz_47').count(),0);
+  assert.equal(await item(shop,'kestrel_m4').getAttribute('aria-disabled'),'true');
+  await a.keyboard.press('0');
+  await shop.waitFor({state:'hidden'});
+  await a.keyboard.press('p');
+  await shop.waitFor();
+  await a.keyboard.press('1');
+  await a.keyboard.press('4');
+  const falcon=item(shop,'falcon_50');
+  await falcon.and(shop.locator('.refundable')).waitFor();
+  await a.keyboard.press('4');
+  await a.waitForFunction(()=>{
+    const {state,seat}=window.__localMatch;
+    const p=state.players.find(p=>p.id===seat);
+    return p.money===800 && p.inventory.includes('rh_45_covert') && !p.inventory.includes('falcon_50');
+  });
+  await falcon.click();
+  await a.keyboard.press('b');
+  await a.waitForFunction(()=>document.pointerLockElement?.id==='cp-local' || document.querySelector('#cp-local.free-aim'));
   await a.waitForFunction(()=>{
     const {state,seat}=window.__localMatch;
     const p=state.players.find(p=>p.id===seat);
     return p.money===150 && p.inventory.includes('falcon_50') && state.phase==='live';
   });
-  await b.keyboard.press('p');
-  await b.locator('.local-shop').waitFor();
-  await b.locator('.local-shop [data-item="ballistic_vest"]').click();
+  stage='quick purchases';
+  await a.keyboard.press('F1');
+  await a.waitForFunction(()=>{
+    const {state,seat}=window.__localMatch;
+    const p=state.players.find(p=>p.id===seat);
+    return p.money<150 && p.ammo.falcon_50.reserve>0;
+  });
+  await a.keyboard.press('b');
+  await shop.waitFor();
+  await a.keyboard.press('F2');
+  await shop.waitFor({state:'hidden'});
+  assert.ok(await a.locator('.local-network').isVisible());
+  stage='equipment shortcut and right-click refund';
+  await b.keyboard.press('o');
+  const guestShop=b.locator('#cp-local .cp-match-shop');
+  await guestShop.waitFor();
+  const vest=item(guestShop,'ballistic_vest');
+  await vest.click();
   await b.waitForFunction(()=>{
     const {state,seat}=window.__localMatch;
     const p=state.players.find(p=>p.id===seat);
     return p.armor===100 && p.money===150 && !p.helmet;
   });
-  await b.keyboard.press('p');
-  assert.ok(await b.locator('.local-shop [data-item="ballistic_vest"]').isDisabled());
-  assert.equal(await b.locator('.local-shop [data-item="vest_helmet"] b').textContent(),'$350');
+  assert.equal(await vest.locator('.cp-ammo-price').textContent(),'+$650');
+  assert.equal(await item(guestShop,'vest_helmet').locator('.cp-ammo-price').textContent(),'$350');
+  await capture(b,'refund');
+  await vest.click({button:'right'});
+  await b.waitForFunction(()=>{
+    const {state,seat}=window.__localMatch;
+    const p=state.players.find(p=>p.id===seat);
+    return p.money===800 && p.armor===0;
+  });
+  await b.keyboard.press('3');
+  await b.keyboard.press('5');
+  await item(guestShop,'smoke_grenade').and(guestShop.locator('.refundable')).waitFor();
+  await b.mouse.move(640,360);
   await b.keyboard.press('Escape');
+  await guestShop.locator('.cp-shop-item[data-key="8"][data-slot="menu"]').waitFor();
+  await b.keyboard.press('Escape');
+  await guestShop.waitFor({state:'hidden'});
+  const yaw=await b.evaluate(()=>__localMatch.state.players.find(p=>p.id===__localMatch.seat).yaw);
+  await b.mouse.move(640,360);
+  await b.mouse.move(690,360,{steps:3});
+  await b.waitForFunction(yaw=>Math.abs(__localMatch.state.players.find(p=>p.id===__localMatch.seat).yaw-yaw)>.01,yaw);
+  stage='selection and bindings';
+  async function holding(page,id) {
+    await page.waitForFunction(id=>{
+      const {state,seat}=window.__localMatch;
+      return state.players.find(p=>p.id===seat).weapon===id;
+    },id);
+  }
+  await b.keyboard.press('5');
+  await holding(b,'c4');
+  await b.keyboard.press('4');
+  await holding(b,'stun_grenade');
+  await b.keyboard.press('4');
+  await holding(b,'smoke_grenade');
+  await b.keyboard.press('F6');
+  await b.waitForTimeout(450); // Include the drawn weapon in the capture.
+  await capture(b,'slots');
+  await b.keyboard.press('q');
+  await holding(b,'stun_grenade');
+  await b.keyboard.press('F3');
+  const preferences=b.locator('.local-settings');
+  await preferences.locator('[name="smoke_grenade"]').selectOption('KeyG');
+  await preferences.locator('[name="fastSwitch"]').uncheck();
+  await capture(b,'settings');
+  await b.keyboard.press('F3');
+  await b.keyboard.press('g');
+  await holding(b,'smoke_grenade');
+  await b.keyboard.press('3');
+  await b.locator('#cp-local .cp-slot-confirm').waitFor();
+  await holding(b,'smoke_grenade');
+  await b.mouse.click(640,360);
+  await holding(b,'combat_knife');
+  await b.mouse.wheel(0,-80);
+  await b.locator('#cp-local .cp-slot-confirm').waitFor();
+  await b.mouse.click(640,360);
+  await holding(b,'volk_9x19');
+  await b.keyboard.press('z');
+  await b.locator('#cp-local .cp-radio-menu').waitFor();
+  await b.keyboard.press('1');
+  await b.locator('#cp-local .cp-radio-menu').waitFor({state:'hidden'});
+  await holding(b,'volk_9x19');
+  stage='prime and release';
+  await b.keyboard.press('g');
+  await holding(b,'smoke_grenade');
+  await b.mouse.down();
+  await b.waitForFunction(()=>__localMatch.state.players.find(p=>p.id===__localMatch.seat).movement.heldGrenade==='smoke_grenade');
+  await b.mouse.up();
+  await holding(b,'volk_9x19');
+  assert.equal(await b.evaluate(()=>__localMatch.state.players.find(p=>p.id===__localMatch.seat).grenades.smoke_grenade),0);
   stage='drone over hidden opponents';
   const drone=a.locator('#cp-local .radar-controls button').last();
   await a.waitForFunction(()=>window.__localMatch.state.players.some(p=>p.hidden));
@@ -106,12 +242,13 @@ try {
   await a.waitForFunction(()=>!document.querySelector('#cp-local .radar-controls button:last-child').disabled);
   assert.deepEqual(errors,[]);
   stage='movement and overlay';
+  await b.keyboard.press('F6');
   await b.keyboard.down('w');
   await b.waitForFunction(()=>window.__localMatch.state.players.find(p=>p.id===window.__localMatch.seat).speed>1);
   await b.keyboard.up('w');
   await b.waitForFunction(()=>window.__localMatch.state.serverHz>0 && window.__localMatch.state.stepP99Ms>0);
   await capture(b,'network');
-  await b.keyboard.press('F2');
+  await b.keyboard.press('F6');
   assert.ok(await b.locator('.local-network').isHidden());
   stage='reconnect';
   await a.reload(options);
@@ -141,7 +278,7 @@ try {
   assert.equal(sockets,0);
   assert.match(await stale.locator('.local-notice > strong').textContent(),/update/i);
   assert.deepEqual(errors,[]);
-  console.log('Private versus, hidden contacts, both HUDs, purchases, diagnostics, reconnect and build mismatch passed');
+  console.log('Private versus, hidden contacts, both HUDs, purchases, refunds, switching, radio, diagnostics, reconnect and build mismatch passed');
 } catch (error) {
   // Never surface a single-use link or cookie in test logs.
   const line=error.stack?.match(/phase7\.mjs:\d+/)?.[0] || 'browser';

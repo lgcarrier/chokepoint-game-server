@@ -18,13 +18,13 @@ allow('',`
   gameplay-store.js map-language.js match-rules.js mods.js registry.json
 `);
 allow('/engine',`
-  analytics.js audio.js defusal.js effects.js game.css gameplay.js identity.js interface.js match.js performance.js
-  physics.js player.js radar.js radio.js runtime.js shadows.js spectator.js start.js synthesis.js
+  analytics.js audio.js buy-menu.js defusal.js effects.js game.css gameplay.js identity.js interface.js match.js performance.js
+  physics.js player.js radar.js radio.js radio-ui.js runtime.js shadows.js spectator.js start.js synthesis.js
   world.js
 `);
 scripts('/engine/audio','banks emitters packs scene sound');
 scripts('/engine/bots','combat decisions defusal escort navigation policy rescue tactics');
-scripts('/engine/combat','arsenal equipment firearms flashbang inventory');
+scripts('/engine/combat','arsenal equipment firearms flashbang inventory slots');
 scripts('/engine/practice','format');
 scripts('/engine/props',`
   build catalog interior-catalog interior-dispatch interior-model-kit interior-modern

@@ -78,9 +78,11 @@ try {
   await page.keyboard.press('3');
   await page.waitForFunction(()=>__localMatch.state.players.find(p=>p.id===__localMatch.seat).weapon==='combat_knife');
   await page.waitForTimeout(400);
-  await page.keyboard.down('6');
+  await page.keyboard.press('4');
+  await page.waitForFunction(()=>__localMatch.state.players.find(p=>p.id===__localMatch.seat).weapon==='smoke_grenade');
+  await page.keyboard.down('Enter');
   await page.waitForTimeout(1300);
-  await page.keyboard.up('6');
+  await page.keyboard.up('Enter');
   await page.waitForFunction(()=>!__localMatch.state.players.find(p=>p.id===__localMatch.seat).grenades?.smoke_grenade);
   assert.deepEqual(art.slice(count).filter(p=>paths.includes(p)),[]);
   assert.deepEqual(failures,[]);

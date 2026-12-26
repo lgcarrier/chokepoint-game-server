@@ -10,7 +10,7 @@ const inputLifetimeTicks = Math.ceil(inputLifetimeMs*TICK_RATE/1000);
 
 // Consume at most one new command per tick. A short queue preserves press /
 // release edges during bursts. Superseded movement never builds up indefinitely.
-const transaction=input=>input.buy || input.drop || input.weapon;
+const transaction=input=>input.buy || input.refund || input.radio || input.drop || input.weapon;
 function repeats(a,b) {
   if (transaction(a) || Object.keys(a).length!==Object.keys(b).length) return false;
   return Object.keys(a).every(key=>a[key]===b[key]);
@@ -91,7 +91,7 @@ function consume(seat,now,tick) {
   seat.ack = next.seq;
   seat.heldTicks=0;
   // Only repeat continuous controls. Transactions must be explicit.
-  const {buy,drop,weapon,...input} = next.input;
+  const {buy,fillReserve,refund,radio,drop,weapon,...input} = next.input;
   seat.held = {input,until:next.until,viewTick:next.viewTick,applied:tick};
   return next;
 }

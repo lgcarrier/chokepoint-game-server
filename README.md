@@ -114,21 +114,34 @@ Once both players are in the match, click inside the game to aim. If the browser
 | Right button | Hold to aim, release to lower. Tap to cycle sniper zoom or stab with the knife. |
 | T | Attach or remove the suppressor (Covert .45 in 3 s, Kestrel M4 in 2 s), toggle burst or change optics. Aim first for the Bauer A-77 and Kron 552. |
 | Arrows, Enter | Turn and fire without pointer lock |
-| WASD, Shift, C or Ctrl, Space | Move, walk, hold to crouch, jump. Crouch in midair to tuck. Release before touching down to land standing if there is room. |
+| WASD, Shift, Ctrl, Space | Move, walk, hold to crouch, jump. Crouch in midair to tuck. Release before touching down to land standing if there is room. |
 | E, R | Interact or hold to plant or defuse, reload |
-| 1 / 2 / 3, G / H | Primary / pistol / knife, drop gun / C4 |
-| 4 / 5 / 6 | Hold to prime a frag / flash / smoke grenade, release to throw |
-| B / N, 7 / 8 / 9 / 0, comma / period | Auto-buy / rebuy, buy frag / flash / smoke / kit, primary / pistol ammo |
-| P | Open or close the armory. Choose equipment at spawn during buy time. Click in the game to recapture the mouse. |
-| F2 | Toggle FPS, round trip, server tick rate, p99 step cost, snapshot age and prediction diagnostics. |
+| 1 / 2 / 3 | Primary / pistol / knife |
+| 4 / 5 | Cycle frag, flash and smoke / draw C4 if carrying it. Hold fire to prime and release to throw. Hold E or fire at a site to plant C4. |
+| Mouse wheel, Q | Cycle carried items, instantly return to the last held item |
+| G or Backspace, H | Drop held weapon, drop C4 |
+| Z / X / C, middle click | Team radio menus, contextual ping on a visible opponent or objective. Hold Tab and press R to mute or restore team radio. |
+| B or P, O | Open or close the buy menu, open Equipment |
+| F1 / F2 | Auto-buy / rebuy |
+| 7 / 8 / 9 / 0, comma / period with menus closed | Buy frag / flash / smoke / kit, buy one primary / pistol ammo pack |
+| F3 | Toggle fast switching (on by default), bind grenade keys and change or disable the ping. With fast switching off, click to confirm a number or wheel selection. Q and dedicated grenade keys remain instant. |
+| F6 | Toggle FPS, round trip, server tick rate, p99 step cost, snapshot age and prediction diagnostics. |
 | Hold Tab | Show both teams, round scores, kills, deaths and objective points. While alive, expand the radar too. |
 | M, hold Alt, U | Switch between hybrid and retro radar, expand the radar, activate a Spec-Ops drone scan in hybrid mode |
-| Hold F1, Esc | Show controls, close the host menu or release the pointer |
+| Hold F4, Esc | Show controls, close the host menu or release the pointer |
 | I | Manage private match as host |
 | Space, Shift + Space while watching | Follow the next or previous living player |
 | V, H while watching | Switch cameras, hide or restore the HUD |
 | Drag, scroll in third person | Orbit the player, change camera distance |
 | WASD, E / Q in free flight | Fly, rise / descend. Drag to look and scroll to adjust speed. Only an invited spectator with **Both teams** selected can fly. |
+
+### Buy menu
+
+At spawn during buy time, press **B** to check each teammate’s cash and primary weapon. Choose a category and item by number or mouse, or use the arrow keys and **Enter**. For example, **B → 8 → 1** buys a vest. The preview shows your balance after the purchase. The shield and night vision stay unavailable in multiplayer.
+
+**Right-click** an unused purchase or repeat its item number to refund it while the **+** amount is visible. Left-click to buy a second flash. **6** and **7** fill primary and pistol reserves up to your budget.
+
+**Left**, **Backspace** or **Esc** returns to the categories. **B** or **0** closes the menu from any category. Closing resumes mouse aim.
 
 ## Repository boundary
 
@@ -165,7 +178,7 @@ On loopback the older `{"type":"join","mode":"coop"}` and `versus` requests sele
 
 ### Play
 
-- Send e.g. `{"type":"input","seq":1,"input":{"forward":1,"yaw":0,"fire":true}}`. Each sequence increases per connection. See the [game controller API](https://github.com/lgcarrier/chokepoint-game/blob/main/docs/frimas-headless.md#phase-2-human-controllers) for field definitions. Stale sequences are ignored. The server validates each command against the assigned seat, then checks the full frame in the engine. The browser samples at 60 Hz. The queue holds up to six pending commands. When commands bunch up, identical held controls can be coalesced. A held input expires after 250 ms. Buy, drop and weapon selection are never repeated automatically.
+- Send e.g. `{"type":"input","seq":1,"input":{"forward":1,"yaw":0,"fire":true}}`. Each sequence increases per connection. See the [game controller API](https://github.com/lgcarrier/chokepoint-game/blob/main/docs/frimas-headless.md#phase-2-human-controllers) for field definitions. Stale sequences are ignored. The server validates each command against the assigned seat, then checks the full frame in the engine. The browser samples at 60 Hz. The queue holds up to six pending commands. When commands bunch up, identical held controls can be coalesced. A held input expires after 250 ms. Purchases, refunds, radio calls, drops and weapon selection are never repeated automatically.
 - The room advances one fixed 1/60 s step at a time from a monotonic clock, with up to five catch-up steps per event loop pass. It sends a full presentation snapshot at 20 Hz, including the last applied sequence, server tick, score, poses, objective, events and the recipient's own equipment. Clients interpolate motion and show local camera turns immediately. The authoritative server resolves movement, firing, damage, equipment and round transitions.
 - An eliminated player receives `observation` loadouts for teammates only. The invited spectator receives these for both teams. The camera uses the game’s existing spectator renderer and local controls. The server sends no player acknowledgments or prediction state to the viewer and rejects gameplay messages from that socket.
 - Private player snapshots include `peerReserveMs`. A connected peer has value `null`, an unreserved seat has zero and a disconnected player has the remaining reservation time in milliseconds.

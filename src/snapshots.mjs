@@ -8,7 +8,7 @@ function loadout(p) {
     aiming:p.aiming,silencerUntil:p.silencerUntil};
 }
 
-function player(game,p,self,observedTeam) {
+function player(game,p,self,observedTeam,ownTeam) {
   const {id,team,human,alive,position,yaw,pitch,speed,crouching,crouchBlend,walking,onGround,
     weapon,kills,deaths,points,drawUntil,reload,muzzleUntil,cooldown,punch,scoped,scopeLevel} = p;
   const pose = {id,team,human,alive,position,yaw,pitch,speed,crouching,crouchBlend,walking,onGround,
@@ -16,7 +16,8 @@ function player(game,p,self,observedTeam) {
     presentationEyeHeight:game.eyeHeight(id),magazine:p.ammo[weapon]?.ammo};
   if (p.ammo[weapon]?.silenced) pose.silenced=true;
   if (id===self) return {...pose,movement:game.movementState(id),...loadout(p),
-    canBuy:game.canBuy?.(p.id),cpBlindRemaining:p.cpBlindRemaining};
+    canBuy:game.canBuy?.(p.id),...game.refunds?.(p.id),cpBlindRemaining:p.cpBlindRemaining};
+  if (team===ownTeam) pose.economy=game.economy?.(id);
   // Only a separately admitted, read-only viewer has an explicit null seat.
   if (self===null || (observedTeam && team===observedTeam)) pose.observation=loadout(p);
   return pose;
@@ -48,7 +49,7 @@ export function createJournal() {
 
 const cues = new Set(['live','roundStart','roundEnd','matchEnd','shot','damage','death',
   'reload','reloadStage','reloaded','weaponDropped','weaponPickedUp','bombDropped','bombPickedUp',
-  'planted','defused','bombExploded','plantStarted','defuseStarted','defuseKitPickedUp','sideswap','buy']);
+  'planted','defused','bombExploded','plantStarted','defuseStarted','defuseKitPickedUp','sideswap','buy','refund','radio']);
 
 export function snapshot(game,status,seat,ack,journal,fairPlay=false) {
   const {phase,round,elapsed,roundElapsed,remaining,freezeRemaining,score,winner,reason,
@@ -58,14 +59,15 @@ export function snapshot(game,status,seat,ack,journal,fairPlay=false) {
   const recipient=players.find(p=>p.id===seat);
   const observedTeam=status==='playing' && recipient?.human && recipient.alive===false ? recipient.team : null;
   const events = journal.events.filter(e=>cues.has(e.type) &&
-    (e.type!=='buy' || (seat!==null && e.player===seat)) &&
+    (!['buy','refund'].includes(e.type) || (seat!==null && e.player===seat)) &&
+    (e.type!=='radio' || (recipient?.human && recipient.team===e.team)) &&
     (e.type!=='damage' || (seat!==null && (e.player===seat || e.attacker===seat)))
   ).map(({impactGroup,...cue})=>cue);
   const packet={
     type:'state',tick:game.tick,status,...(seat===null ? {} : {ack}),phase,round,elapsed,roundElapsed,remaining,
     freezeRemaining,score,winner,reason,objective,
     drops:drops.map(({item,position,owner})=>({item,position,owner})),
-    players:players.map(p=>player(game,p,seat,observedTeam)),events,equipment:journal.equipment,
+    players:players.map(p=>player(game,p,seat,observedTeam,recipient?.team)),events,equipment:journal.equipment,
   };
   return fairPlay ? restrictView(game,recipient,packet) : packet;
 }

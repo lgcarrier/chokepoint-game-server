@@ -119,8 +119,9 @@ async function drain(reader){
 }
 
 function packetSize(packet){return encode.encode(JSON.stringify(packet)).length+92}
+const transaction=input=>input.buy || input.refund || input.radio || input.weapon || input.drop;
 function sameHold(a,b){
-  if(!a||!b||a.buy||a.weapon||a.drop||Object.keys(a).length!==Object.keys(b).length)return false;
+  if(!a||!b||transaction(a)||Object.keys(a).length!==Object.keys(b).length)return false;
   // A single later aim sample can supersede an earlier one while tracking.
   // Keep fire, press/release transitions and inventory actions in order.
   return Object.keys(a).every(key=>a[key]===b[key] ||
@@ -131,7 +132,7 @@ function sameHold(a,b){
 // A held trigger with changing aim is still a continuous input.
 const buttons=['fire','jump','crouch','reload','secondary','ads','grenade','interact','walk','forward','right'];
 function changed(previous,current) {
-  return !!(current.buy || current.drop || current.weapon) ||
+  return !!transaction(current) ||
     buttons.some(key=>(current[key]||false)!==(previous?.[key]||false));
 }
 

@@ -12,7 +12,7 @@
 // For a separate field check, two authorized people on different networks
 // sign in to the private multiplayer Site, create Frimas and share one player
 // link privately. Repeat once on automatic and once on Sites relay only. Keep
-// the host awake. Play for 30 minutes, use F2 to note path, RTT, jitter and Hz,
+// the host awake. Play for 30 minutes, use F6 to note path, RTT, jitter and Hz,
 // interrupt guest Wi-Fi for 15 s and verify the same seat returns. Repeat the
 // observer check on a real phone with a separate QR. Do not record the links.
 import {ok as check} from 'node:assert/strict';

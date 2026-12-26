@@ -7,26 +7,28 @@
   color:var(--cream); pointer-events:none; font:600 14px/1.45 var(--f-mono); white-space:pre;
 }
 #cp-local .local-network.delayed {border-color:var(--amber);color:var(--amber)}
-#cp-local .local-shop {
+#cp-local .local-settings {
   position:absolute; z-index:4; inset:50% auto auto 50%; transform:translate(-50%,-50%);
-  padding:1rem; max-height:86vh; overflow-y:auto; width:min(51rem,92vw);
+  padding:.9em 1em; max-height:86dvh; overflow-y:auto; width:min(26em,94vw);
   color:var(--cream); background:rgb(11 14 16 / 96%); border-top:3px solid var(--team);
   pointer-events:auto; box-shadow:0 12px 52px #0008;
 }
-#cp-local .local-shop header, #cp-local .local-shop button {
-  display:flex; justify-content:space-between; align-items:center; gap:.7rem;
+#cp-local .local-settings header {
+  display:flex; justify-content:space-between; align-items:center; gap:.55em;
+  font:800 1.22em var(--readout); padding-bottom:.4em; border-bottom:1px solid var(--line);
 }
-#cp-local .local-shop header {font:800 1.4rem var(--f-label); margin-bottom:.7rem}
-#cp-local .local-guns {display:grid; grid-template-columns:repeat(auto-fit,minmax(219px,1fr)); gap:4px}
-#cp-local .local-shop button {
-  font:600 1rem var(--f-label); color:inherit; background:#24313a;
-  text-align:left; padding:.58rem .66rem; border:1px solid transparent; cursor:pointer;
+#cp-local .local-settings header button {
+  font:600 .75em var(--readout); color:inherit; background:#24313a;
+  text-align:left; padding:.45em .6em; border:1px solid transparent; cursor:pointer;
 }
-#cp-local .local-shop button b {color:var(--amber)}
-#cp-local .local-shop button:disabled {opacity:.6; cursor:default}
-#cp-local .local-shop button:is(:hover,:focus-visible):enabled {border-color:var(--team); background:#31474e}
-#cp-local :is(.local-shop,.local-network)[hidden],
-#cp-local:has(.local-shop:not([hidden])) :is(.local-network,.local-mouse,.cp-match-status,.local-label,#private-menu) {display:none}
+#cp-local .local-settings button:hover:enabled {background:#354b54}
+#cp-local .local-settings button:focus-visible {outline:1px solid var(--team); outline-offset:-1px}
+#cp-local .local-feedback {
+  position:absolute; left:50%; transform:translateX(-50%); bottom:19%;
+  background:var(--plate); color:var(--amber); padding:.35em .7em; pointer-events:none;
+}
+#cp-local:has(:is(.cp-match-shop,.local-settings):not([hidden]))
+  :is(.local-network,.local-mouse,.cp-match-status,.local-label,.cp-match-money,#private-menu) {display:none}
 
 /* Use the game’s match typography, atlas, score, health and ammo styling. */
 #cp-local {
@@ -74,8 +76,8 @@
   gap: .45em 1em;
   z-index: 1;
 }
-#cp-local kbd { font: bold .94em var(--f-mono); color: var(--team); }
-#cp-local .local-label, #cp-local .local-money, #cp-local .local-mouse {
+#cp-local .local-help kbd { font: bold .94em var(--f-mono); color: var(--team); }
+#cp-local .local-label, #cp-local .local-mouse {
   background: var(--plate);
   padding: .28em .6em;
 }
@@ -83,7 +85,7 @@
   border-left: 3px solid var(--team);
 }
 #cp-local .local-label b { color: var(--team); margin-right: .65em; }
-#cp-local .local-money, #cp-local .match-kit { color: var(--amber); }
+#cp-local .match-kit { color: var(--amber); }
 #cp-local .local-mouse {
   position: absolute;
   bottom: var(--match-bottom); left: 50%;
@@ -95,7 +97,7 @@
 #cp-local .cp-match-scoreboard { z-index:2; max-height:92vh; overflow:auto; }
 #cp-local .cp-match-scoreboard .local-self { color:var(--amber); }
 #cp-local .cp-match-scoreboard .cp-score-team:first-child h3 { color:#81d7bc; }
-#cp-local .cp-match-scoreboard .cp-score-team:last-child h3 { color:var(--amber); }
+#cp-local .cp-match-scoreboard .cp-score-team:last-of-type h3 { color:var(--amber); }
 #cp-local .cp-match-scoreboard td:first-child { overflow-wrap:anywhere; }
 #cp-local .cp-match-scoreboard .local-seat { white-space:nowrap; }
 #cp-local .local-help { max-height:94vh; overflow:auto; }

@@ -287,7 +287,7 @@ async function play(browser,createContext,origin,mode,wireDelayMs) {
     stage='two moving shooters';
     await Promise.all([exercise(host,'w'),exercise(guest,'d')]);
     stage='connection diagnostics';
-    await guest.keyboard.press('F2');
+    await guest.keyboard.press('F6');
     await waitForRoute(host,guest,expected);
     await guest.waitForFunction(names=>names.some(name=>
       document.querySelector('.local-network')?.textContent.includes(name)),expected);
@@ -300,7 +300,7 @@ async function play(browser,createContext,origin,mode,wireDelayMs) {
     });
     const path=await guest.evaluate(()=>window.__localMatch.network.route);
     check(expected.includes(path));
-    await guest.keyboard.press('F2');
+    await guest.keyboard.press('F6');
     stage='latency and relay measurements';
     const metrics=await measure(host,guest,wireDelayMs,expected);
     if (relayOnly) {

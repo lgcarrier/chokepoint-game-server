@@ -8,6 +8,43 @@ const [defender,attacker]=modes.get('versus');
 const row=(packet,id)=>packet.players.find(p=>p.id===id);
 const present=packet=>JSON.parse(JSON.stringify(packet));
 
+test('team cash, stowed primary, radio and private receipts follow the recipient',()=>{
+  const ally='OPS-1';
+  const game=createFrimasSimulation({humans:[defender,ally,attacker],seed});
+  row(game.state,defender).money=4000; // Exercise primary ownership in the first freeze.
+  const journal=createJournal();
+  journal.drain(game);
+  game.step({[defender]:{buy:'kestrel_m4',radio:'coverme'},[attacker]:{buy:'smoke_grenade',radio:'go'}});
+  game.step({[defender]:{weapon:'combat_knife'}});
+  let cues=journal.drain(game);
+  const read=(seat,restricted=false)=>present(snapshot(game,'playing',seat,1,cues,restricted));
+  const calls=packet=>packet.events.filter(e=>e.type==='radio').map(e=>e.command);
+  for (const restricted of [false,true]) {
+    const owner=read(defender,restricted), team=read(ally,restricted), enemy=read(attacker,restricted);
+    assert.deepEqual(row(owner,defender).refundable,['kestrel_m4']);
+    assert.deepEqual(row(owner,defender).refundPrices,{kestrel_m4:3100});
+    assert.equal(row(team,defender).weapon,'combat_knife');
+    assert.deepEqual(row(team,defender).economy,{money:900,primary:'kestrel_m4'});
+    assert.ok(!row(enemy,defender).economy && !row(team,attacker).economy);
+    for (const packet of [team,enemy]) {
+      const teammate=row(packet,defender);
+      for (const key of ['inventory','money','refundable','refundPrices']) assert.ok(!(key in teammate));
+      assert.ok(!packet.events.some(e=>e.type==='buy' && e.player===defender));
+    }
+    assert.deepEqual(calls(team),['coverme']);
+    assert.deepEqual(calls(enemy),['go']);
+  }
+  assert.deepEqual(calls(read(null)),[]);
+  game.step({[defender]:{refund:'kestrel_m4',radio:'takepoint'}});
+  cues=journal.drain(game);
+  assert.deepEqual(calls(read(ally)),[]); // Sender cooldown also covers menu commands.
+  assert.deepEqual(row(read(ally),defender).economy,{money:4000,primary:null});
+  assert.deepEqual(row(read(defender),defender).refundable,[]);
+  for (const seat of [defender,ally,attacker,null]) {
+    assert.equal(read(seat).events.some(e=>e.type==='refund'),seat===defender);
+  }
+});
+
 test('versus sight follows actual Frimas cover and hides stale equipment on loss of contact',()=>{
   const game=createFrimasSimulation({humans:[defender,attacker],seed});
   const seat=id=>present(snapshot(game,'playing',id,7,{events:[],equipment:[]},true));

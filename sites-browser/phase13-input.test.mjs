@@ -34,7 +34,7 @@ test('guest transport tags each input before fallback and resets summaries on re
   }
 });
 
-test('guest report separates sampled routes while F2 retains a rolling input window',()=>{
+test('guest report separates sampled routes while F6 retains a rolling input window',()=>{
   const c=new InputClock();
   c.record(1,0,'Direct');
   c.record(2,30,'Direct');

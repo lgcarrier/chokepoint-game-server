@@ -127,7 +127,13 @@ async function play(mode) {
     assert.deepEqual(pose(a.states.get(tick)),pose(b.states.get(tick)));
   }
   if (mode==='coop' && process.argv.includes('--round')) {
-    await b.page.keyboard.press('6');
+    await b.page.keyboard.press('4');
+    await b.wait(()=>{
+      const {seat,state}=window.__localMatch;
+      const player=state.players.find(p=>p.id===seat);
+      return player.weapon==='smoke_grenade' && state.elapsed>=player.drawUntil;
+    });
+    await b.page.keyboard.press('Enter');
     await b.wait(()=>{
       const {seat,state}=window.__localMatch;
       return state.players.find(p=>p.id===seat).grenades.smoke_grenade===0;

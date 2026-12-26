@@ -7,13 +7,13 @@
 }
 #cp-local.private-match .local-notice [hidden],
 #cp-local.private-match button[hidden] { display:none; }
-#cp-local.private-match button, #cp-local #invite-window {
+#cp-local.private-match button:not(:where(.cp-match-shop *, .cp-match-money)), #cp-local #invite-window {
   border: 0; background: transparent; color: var(--amber);
   font: inherit; cursor: pointer; padding: .45em 0; margin: 0;
   pointer-events: auto;
 }
-#cp-local.private-match button:hover, #cp-local #invite-window:hover { color: var(--bone); }
-#cp-local.private-match :focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
+#cp-local.private-match button:not(:where(.cp-match-shop *, .cp-match-money)):hover, #cp-local #invite-window:hover { color: var(--bone); }
+#cp-local.private-match :focus-visible:not(:where(.cp-match-shop *)) { outline: 2px solid var(--amber); outline-offset: 3px; }
 #cp-local .invitation-row { display: flex; margin: .4em 0 .6em; }
 #cp-local .invitation-row input {
   font: 500 .84em var(--f-mono); color: var(--bone); background: #080c0e;

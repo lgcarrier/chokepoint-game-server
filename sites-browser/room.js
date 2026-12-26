@@ -510,7 +510,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     return '\n'+t('Input p95 since joining','Délai p95 depuis la connexion')+
       '\n'+paths.join(' · ')+costs+
       '\n'+t('Stalls ≥1 s','Pauses ≥1 s')+'  '+stalls+' · '+t('Late >3 s','Retards >3 s')+'  '+late+
-      '\n'+t('Shift + F2 · Save local report','Maj + F2 · Enregistrer le rapport local')+
+      '\n'+t('Shift + F6 · Save local report','Maj + F6 · Enregistrer le rapport local')+
       (canShare?'\n'+(share.checked?t('F8 · Stop sharing stats with host','F8 · Arrêter le partage avec l’hôte'):
         t('F8 · Share delay and counts with host','F8 · Partager délais et compteurs avec l’hôte')):'');
   }
