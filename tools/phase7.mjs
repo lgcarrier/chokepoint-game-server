@@ -1,5 +1,5 @@
 // Two isolated Chromium profiles. The match and all inputs are real.
-// Only the final deliberately mismatched page alters a response.
+// Exercise both delayed pointer unlock and denied capture before the build mismatch check.
 import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
@@ -148,10 +148,24 @@ try {
     const p=state.players.find(p=>p.id===seat);
     return p.money<150 && p.ammo.falcon_50.reserve>0;
   });
+  stage='close before pointer unlock finishes';
+  await a.waitForFunction(()=>document.pointerLockElement?.id==='cp-local');
+  await a.evaluate(()=>{
+    const exit=document.exitPointerLock.bind(document);
+    document.exitPointerLock=()=>{window.finishShopUnlock=exit;};
+  });
   await a.keyboard.press('b');
   await shop.waitFor();
   await a.keyboard.press('F2');
   await shop.waitFor({state:'hidden'});
+  await a.evaluate(async()=>{
+    const unlocked=new Promise(resolve=>document.addEventListener('pointerlockchange',()=>resolve(),{once:true}));
+    delete document.exitPointerLock;
+    window.finishShopUnlock();
+    delete window.finishShopUnlock;
+    await unlocked;
+  });
+  await a.waitForFunction(()=>document.pointerLockElement?.id==='cp-local');
   assert.ok(await a.locator('.local-network').isVisible());
   stage='equipment shortcut and right-click refund';
   await b.keyboard.press('o');
@@ -179,9 +193,51 @@ try {
   await b.mouse.move(640,360);
   await b.keyboard.press('Escape');
   await guestShop.locator('.cp-shop-item[data-key="8"][data-slot="menu"]').waitFor();
-  await b.keyboard.press('Escape');
+  stage='shop recapture denied';
+  await b.bringToFront();
+  await b.waitForFunction(()=>!document.pointerLockElement);
+  // Model a browser rejecting the automatic request after the menu closes.
+  // Restore the native API before the next trusted input.
+  const denyNextCapture=()=>b.evaluate(()=>{
+    const root=document.querySelector('#cp-local');
+    root.requestPointerLock=()=>new Promise((_,reject)=>requestAnimationFrame(()=>{
+      delete root.requestPointerLock;
+      reject(new DOMException('Denied','NotAllowedError'));
+    }));
+  });
+  await denyNextCapture();
+  await b.mouse.move(1190,360);
+  await b.keyboard.down('Escape');
   await guestShop.waitFor({state:'hidden'});
-  const yaw=await b.evaluate(()=>__localMatch.state.players.find(p=>p.id===__localMatch.seat).yaw);
+  await b.locator('#cp-local.free-aim').waitFor();
+  await b.keyboard.up('Escape');
+  await b.waitForFunction(()=>!Object.hasOwn(document.querySelector('#cp-local'),'requestPointerLock'));
+  const aim=()=>b.evaluate(()=>{
+    const {state,seat,tick}=__localMatch;
+    const {yaw,pitch,ammo,weapon}=state.players.find(p=>p.id===seat);
+    return {yaw,pitch,tick,ammo:ammo[weapon].ammo};
+  });
+  const before=await aim();
+  assert.equal(await b.locator('#cp-local').evaluate(root=>getComputedStyle(root).cursor),'none');
+  await b.mouse.move(1260,380,{steps:5});
+  // Let the server acknowledge the final mouse movement before testing drift.
+  const seq=await b.evaluate(()=>__localMatch.seq);
+  await b.waitForFunction(seq=>__localMatch.ack>=seq+3,seq);
+  const edge=await aim();
+  assert.ok(Math.abs(edge.yaw-before.yaw)>.01,'Mouse alone must aim after Escape');
+  assert.notEqual(edge.pitch,before.pitch);
+  assert.equal(edge.ammo,before.ammo);
+  stage='no stationary mouse drift at the edge';
+  await b.waitForFunction(tick=>__localMatch.tick>=tick+15,edge.tick);
+  const still=await aim();
+  assert.equal(still.yaw,edge.yaw);
+  assert.equal(still.pitch,edge.pitch);
+  stage='movement upgrades capture without a click';
+  await b.keyboard.down('w');
+  await b.waitForFunction(()=>document.pointerLockElement?.id==='cp-local');
+  await b.keyboard.up('w');
+  const {ammo,yaw}=await aim();
+  assert.equal(ammo,still.ammo);
   await b.mouse.move(640,360);
   await b.mouse.move(690,360,{steps:3});
   await b.waitForFunction(yaw=>Math.abs(__localMatch.state.players.find(p=>p.id===__localMatch.seat).yaw-yaw)>.01,yaw);

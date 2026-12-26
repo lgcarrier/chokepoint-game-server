@@ -18,7 +18,7 @@ allow('',`
   gameplay-store.js map-language.js match-rules.js mods.js registry.json
 `);
 allow('/engine',`
-  analytics.js audio.js buy-menu.js defusal.js effects.js game.css gameplay.js identity.js interface.js match.js performance.js
+  analytics.js audio.js buy-menu.js defusal.js effects.js game.css gameplay.js identity.js interface.js match.js mouse-look.js performance.js
   physics.js player.js radar.js radio.js radio-ui.js runtime.js shadows.js spectator.js start.js synthesis.js
   world.js
 `);

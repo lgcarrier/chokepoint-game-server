@@ -4,6 +4,7 @@ import { MATCH_ROUND_CONFIG } from '/engine/rules/config.js';
 import {roundBuyItems} from '/engine/rules/simulation.js';
 import {roundConfig} from '/engine/simulation/round.js';
 import {createBuyMenu} from '/engine/buy-menu.js';
+import {createMouseLook} from '/engine/mouse-look.js';
 import {createSlotPicker, mountSwitchSettings, prefs} from '/engine/combat/slots.js';
 import {createNetworkRadio} from '/engine/radio-ui.js';
 import { privateMatch } from './private.js';
@@ -77,7 +78,9 @@ const el = selector => root.querySelector(selector);
 const notice = el('.local-notice'), playing = el('.local-playing');
 const feed = killFeed(el('.cp-match-corner'), player => (player.human && nickname(player.id)) || seatLabel(player));
 const help = el('.local-help'), board = el('.cp-match-scoreboard');
-let boardKey, pointer, pinned=false, tabHeld=false;
+let boardKey, pinned=false, tabHeld=false;
+const mouse=createMouseLook(root,useMouseFallback);
+let menuUnlockPending=false, resumeAfterUnlock=false;
 const look = {yaw:0,pitch:0};
 let view, prediction, socket, token, seat, state, me, seq = 0, retryAt = 0, connection = 'loading';
 let lastFrame = performance.now(), mouseFallback = false;
@@ -225,7 +228,7 @@ const shopConfig=roundConfig(MATCH_ROUND_CONFIG,{
 });
 const money=el('.cp-match-money'), feedback=el('.local-feedback');
 const orders=new Map();
-let feedbackTimer, resumeShop=true, escapeHeld=false;
+let feedbackTimer, resumeShop=true;
 function notify(message,seconds) {
   write(feedback,message);
   feedback.hidden=false;
@@ -242,7 +245,6 @@ function cancelOrders() {
   for (const order of orders.values()) order.resolve(null);
   orders.clear();
   feedback.hidden=true;
-  escapeHeld=false;
 }
 function settleOrders(packet) {
   for (const [seq,{input,resolve}] of orders) {
@@ -257,7 +259,10 @@ function settleOrders(packet) {
 }
 function releaseForMenu() {
   release();
-  if (locked()) document.exitPointerLock();
+  if (locked() && !menuUnlockPending) {
+    menuUnlockPending=true;
+    document.exitPointerLock();
+  }
 }
 const buyMenu=createBuyMenu({
   rounds:{
@@ -278,10 +283,8 @@ const buyMenu=createBuyMenu({
     feedback.hidden=money.hidden=true;
     releaseForMenu();
   },
-  onClose(escape) {
-    if (!resumeShop || !active()) return;
-    if (escape) escapeHeld=true;
-    else captureMouse();
+  onClose() {
+    if (resumeShop && active()) captureMouse({fromMenu:true});
   },
 });
 playing.append(buyMenu.element);
@@ -292,7 +295,7 @@ function closeMenus(resume=true) {
   resumeShop=true;
   if (!settings.hidden) {
     settings.hidden=true;
-    if (resume && active()) captureMouse();
+    if (resume && active()) captureMouse({fromMenu:true});
   }
 }
 function toggleSettings() {
@@ -442,10 +445,8 @@ function showEquipment(objective) {
     write(el('.cp-match-prompt span'),objective.action === 'plant' ? t('Planting','Pose') : t('Defusing','Désamorçage'));
     el('progress').value = objective.progress/objective.required;
   }
-  write(el('.local-mouse'),mouseFallback ?
-    t('Mouse to aim · Click to fire · Esc to release','Souris pour viser · Clic pour tirer · Échap pour libérer') :
-    t('Click to aim · Tab for scores · F4 for controls','Cliquer pour viser · Tab pour les scores · F4 pour les commandes'));
-  el('.local-mouse').hidden = locked() || !help.hidden || !board.hidden || menuOpen();
+  write(el('.local-mouse'),t('Click to aim · Tab for scores · F4 for controls','Cliquer pour viser · Tab pour les scores · F4 pour les commandes'));
+  el('.local-mouse').hidden = locked() || mouseFallback || !help.hidden || !board.hidden || menuOpen();
 }
 
 const keys = new Set(), taps = new Set();
@@ -459,7 +460,8 @@ const actions = new Set([
 function clearInput() {
   keys.clear();
   taps.clear();
-  pointer=undefined;
+  mouse.reset();
+  resumeAfterUnlock=false;
 }
 function send(input) {
   if (me?.alive && connection === 'playing' && socket?.readyState === WebSocket.OPEN && socket.bufferedAmount < 16384) {
@@ -548,16 +550,7 @@ for (const name of ['keydown','keyup']) {
     }
     if (!settings.hidden) {
       event.stopImmediatePropagation();
-      if (code==='Escape' && name==='keydown') closeMenus();
-      return;
-    }
-    if (escapeHeld && code==='Escape') {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (name==='keyup') {
-        escapeHeld=false;
-        if (active()) captureMouse();
-      }
+      if (code==='Escape' && name==='keydown' && !event.repeat) closeMenus();
       return;
     }
     if (name==='keydown' && connection==='playing' && me?.alive && !session?.managing &&
@@ -576,7 +569,7 @@ for (const name of ['keydown','keyup']) {
     // Always release held controls, even when a modifier was pressed later.
     if ((event.metaKey || event.altKey) && name==='keydown') return;
     if ((code==='KeyM' || code==='KeyU') && active()) return;
-    if (code==='Escape' && mouseFallback && name==='keydown') release();
+    if (code==='Escape' && mouseFallback && name==='keydown' && !event.repeat) release();
     // Free flight belongs to the neutral observer and never sends inputs.
     if (viewer() && flyingKeys.has(code) && (name==='keyup' ||
         (connection==='playing' && window.__G.spectator.mode==='ghost' && !(event.target.closest?.('select') && code.startsWith('Arrow'))))) return;
@@ -589,6 +582,7 @@ for (const name of ['keydown','keyup']) {
       return;
     }
     if (session?.managing || connection !== 'playing') return;
+    if (name==='keydown' && active()) mouse.retryCapture(event);
     if (name==='keydown' && radio.keydown(event)) {
       picker.hide();
       event.preventDefault();
@@ -618,21 +612,23 @@ for (const name of ['keydown','keyup']) {
     }
   },true);
 }
-// Embedded browsers may reject pointer lock, omit the API, or never
-// settle the request. Mouse control is available as soon as the user clicks.
-function useMouseFallback() {
-  if (!locked() && active() && document.activeElement===root) {
+// Keep aiming available during capture and when a browser denies it.
+function useMouseFallback(aim) {
+  if (aim && !locked() && active() && document.activeElement===root) {
     mouseFallback=true;
     root.classList.add('free-aim');
   }
 }
-function captureMouse(event) {
+function captureMouse(options={}) {
   root.focus({preventScroll:true});
+  // A quick open/close can finish before the browser delivers the unlock.
+  // Requesting too early would let that event cancel the new capture.
+  if (menuUnlockPending) {
+    resumeAfterUnlock=options;
+    return;
+  }
   if (locked()) return;
-  pointer=event && {x:event.clientX,y:event.clientY};
-  useMouseFallback();
-  try { root.requestPointerLock?.()?.catch(useMouseFallback); }
-  catch { useMouseFallback(); }
+  mouse.request(options);
 }
 window.addEventListener('wheel',event=>{
   if (!active() || !board.hidden || !help.hidden || !picker.wheel(event)) return;
@@ -649,9 +645,10 @@ window.addEventListener('mousedown',event=>{
   const confirm=event.button===0 && picker.confirm();
   if (!locked() && !mouseFallback) {
     if (event.button!==0 && event.button!==2) return;
-    captureMouse(event);
+    captureMouse({fromViewClick:true});
     if (event.button===0) return;
   }
+  if (mouseFallback) mouse.retryCapture(event);
   if (confirm) return;
   const key='mouse'+event.button;
   keys.add(key);
@@ -661,27 +658,30 @@ window.addEventListener('mouseup',event=>keys.delete('mouse'+event.button),true)
 window.addEventListener('mousemove',event=>{
   if (!active() || !(locked() || mouseFallback)) return;
   event.stopImmediatePropagation();
-  let dx=event.movementX,dy=event.movementY;
-  if (!locked()) {
-    dx=pointer ? event.clientX-pointer.x : 0;
-    dy=pointer ? event.clientY-pointer.y : 0;
-    pointer=event.target.closest?.('button') ? undefined : {x:event.clientX,y:event.clientY};
-  }
-  if (Math.abs(dx)>400 || Math.abs(dy)>400) return;
+  const delta=mouse.move(event);
+  if (!delta) return;
   const sensitivity=.0021*view.weaponView.sensitivity;
-  turn(dx*sensitivity,dy*sensitivity);
+  turn(delta.dx*sensitivity,delta.dy*sensitivity);
 },true);
 document.addEventListener('mouseleave',()=>{
-  pointer=undefined;
   if (!locked()) { keys.delete('mouse0'); keys.delete('mouse2'); }
 });
-document.addEventListener('pointerlockerror',useMouseFallback);
 window.addEventListener('contextmenu',event=>event.preventDefault());
-window.addEventListener('blur',()=>{escapeHeld=false;closeMenus(false);release();});
+window.addEventListener('blur',()=>{closeMenus(false);release();});
 document.addEventListener('pointerlockchange',()=>{
-  if (!locked()) { if (me?.alive) release(); return; }
-  if (!active()) return document.exitPointerLock();
-  pointer=undefined;
+  if (!locked()) {
+    if (menuUnlockPending) {
+      menuUnlockPending=false;
+      const resume=resumeAfterUnlock;
+      resumeAfterUnlock=false;
+      if (resume && active()) captureMouse(resume);
+    } else if (me?.alive) release();
+    return;
+  }
+  const requested=mouse.pending;
+  mouse.reset();
+  if (menuOpen()) return releaseForMenu();
+  if (!requested || !active()) return document.exitPointerLock();
   mouseFallback=false;
   root.classList.remove('free-aim');
 });
@@ -895,11 +895,6 @@ function frame(now) {
   lastFrame = now;
   if (state && !document.hidden) {
     if (active()) {
-      if (mouseFallback && pointer) {
-        // Match offline edge turning so unlimited rotation works in a bounded window.
-        const edge=(x,margin)=>x<margin ? x/margin-1 : x>1-margin ? 1+(x-1)/margin : 0;
-        turn(edge(pointer.x/innerWidth,.12)*2.4*dt,edge(pointer.y/innerHeight,.1)*1.2*dt);
-      }
       turn((keys.has('ArrowRight')-keys.has('ArrowLeft'))*2.4*dt,
         (keys.has('ArrowDown')-keys.has('ArrowUp'))*1.2*dt);
     }

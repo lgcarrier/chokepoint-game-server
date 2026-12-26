@@ -106,7 +106,7 @@ Based on the Phase 7 accelerated runs, two player streams together used about 0.
 
 ### Controls
 
-Once both players are in the match, click inside the game to aim. If the browser blocks pointer lock, moving the mouse still turns the view. Hold the cursor near a window edge to keep turning. Press Esc to release the mouse. When testing two clients on one computer, only the focused window receives keyboard and mouse input.
+Once both players are in the match, click inside the game to aim. Closing the buy menu with B or Esc immediately restores mouse aim. If the browser blocks capture, you can aim within the window. Moving with WASD or pressing a mouse button retries capture while performing that action. Use the arrow keys to turn if you reach the edge of the window. Press Esc to release the mouse. When testing two clients on one computer, only the focused window receives keyboard and mouse input.
 
 | Key | Action |
 | --- | --- |
