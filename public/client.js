@@ -5,7 +5,8 @@ import {roundBuyItems} from '/engine/rules/simulation.js';
 import {roundConfig} from '/engine/simulation/round.js';
 import {createBuyMenu} from '/engine/buy-menu.js';
 import {createMouseLook} from '/engine/mouse-look.js';
-import {createSlotPicker, mountSwitchSettings, prefs} from '/engine/combat/slots.js';
+import {createMatchMenu} from './match-menu.js';
+import {createSlotPicker, prefs} from '/engine/combat/slots.js';
 import {createNetworkRadio} from '/engine/radio-ui.js';
 import { privateMatch } from './private.js';
 import { createSocket, createRoomUI } from './connection.js';
@@ -47,6 +48,7 @@ root.innerHTML = `
     <p class="cp-match-status"></p>
     <div class="match-navigation">
       <div class="local-label"><b></b> <span></span></div>
+      <button type="button" id="open-match-menu" aria-haspopup="dialog"><span>${t('Esc','Échap')} · </span>Menu</button>
     </div>
     <div class="cp-match-corner"></div>
     <div class="match-player-info">
@@ -68,9 +70,6 @@ root.innerHTML = `
     <span class="local-mouse"></span>
     <output class="local-network" aria-live="off" hidden></output>
     <p class="local-feedback" role="status" hidden></p>
-    <section class="local-settings" role="dialog" aria-label="${t('Settings','Réglages')}" hidden>
-      <header><strong>${t('Settings','Réglages')}</strong><button type="button">${t('Close','Fermer')} · F3</button></header>
-    </section>
   </div>`;
 
 document.body.append(root);
@@ -88,9 +87,9 @@ const locked = () => document.pointerLockElement === root;
 function sendControl(packet) {
   if (socket?.readyState===WebSocket.OPEN) socket.send(JSON.stringify(packet));
 }
-const session=privateMatch({mode,root,notice,t,release,sites,send:sendControl});
-const settings=el('.local-settings');
-const menuOpen=()=>buyMenu.open || !settings.hidden || !!session?.managing;
+const session=privateMatch({mode,root,notice,t,release,sites,send:sendControl,onDismiss:afterManagement});
+let matchMenu,returnToMenu=false,departing=false;
+const menuOpen=()=>buyMenu.open || matchMenu?.visible || session?.managing || departing;
 const active = () => connection === 'playing' && !menuOpen() && me?.alive && !document.hidden;
 const viewer=()=>session?.role==='spectator';
 const flyingKeys=new Set(['KeyW','KeyA','KeyS','KeyD','KeyE','KeyQ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight']);
@@ -114,13 +113,15 @@ const playerHelp=[
   ['Z / X / C',t('Radio · Tab + R to mute','Radio · Tab + R pour couper le son')],
   ['B / O',t('Buy menu / Equipment','Menu d’achat / Équipement')],
   ['F1 / F2',t('Auto-buy / Re-buy','Achat auto / Racheter')],
-  ['F3 / F6',t('Settings / Network stats','Réglages / Réseau')],
   ['7 / 8 / 9',t('Buy frag / flash / smoke','Acheter frag / flash / fumée')],
   ['0',t('Buy defusal kit','Acheter une trousse')], [', / .',t('Buy primary / pistol ammo','Acheter munitions / pistolet')],
 ];
 function showHelp(pressed) {
   help.hidden=!pressed || !board.hidden;
   if (help.hidden) return;
+  showControls(help);
+}
+function showControls(container) {
   const controls=me?.alive ? [...playerHelp,[
     (Object.values(prefs).includes('KeyG') ? '' : 'G, ')+t('Backspace / H','Retour arrière / H'),
     t('Drop weapon / C4','Lâcher arme / C4'),
@@ -138,13 +139,16 @@ function showHelp(pressed) {
       ['E / Q',t('Fly up / down','Monter / descendre')],
     ] : []),
   ];
-  help.replaceChildren();
+  controls.unshift([t('Esc','Échap'),t('Match menu','Menu de partie')],
+    ['F3 / F6',t('Options / Network stats','Options / Statistiques réseau')]);
+  if (session?.role==='host') controls.push(['I',t('Manage match','Gérer la partie')]);
+  container.replaceChildren();
   for (const [keys,hint] of controls) {
     const key=document.createElement('kbd');
     key.textContent=keys;
     const text=document.createElement('span');
     text.textContent=hint;
-    help.append(key,text);
+    container.append(key,text);
   }
 }
 
@@ -289,30 +293,72 @@ const buyMenu=createBuyMenu({
 });
 playing.append(buyMenu.element);
 money.onclick=()=>{if (active()) buyMenu.show();};
-function closeMenus(resume=true) {
-  resumeShop=resume;
+function closeShop() {
+  resumeShop=false;
   buyMenu.close();
   resumeShop=true;
-  if (!settings.hidden) {
-    settings.hidden=true;
-    if (resume && active()) captureMouse({fromMenu:true});
-  }
 }
-function toggleSettings() {
-  if (!settings.hidden) return closeMenus();
-  closeMenus(false);
+function toggleNetwork() {
+  meter.hidden=!meter.hidden;
+  frames=0;
+  meterAt=performance.now();
+}
+function openMenu(action) {
+  if (connection!=='playing' || session?.managing || departing || matchMenu.visible) return;
+  closeShop();
   releaseForMenu();
-  settings.hidden=false;
-  settings.querySelector('button').focus({preventScroll:true});
+  window.__G.spectator.clearInput();
+  // Do not carry a held touch flight gesture into the menu.
+  view.observer.stopFlight();
+  matchMenu.open(action);
 }
-mountSwitchSettings(settings);
-el('.local-settings button').onclick=()=>closeMenus();
+el('#open-match-menu').onclick=()=>openMenu();
+function resume() {
+  root.focus({preventScroll:true});
+  if (active()) captureMouse({fromMenu:true});
+}
+function afterManagement() {
+  if (returnToMenu) {
+    returnToMenu=false;
+    openMenu('manage');
+  } else resume();
+}
+
+// A deliberate exit must never enter the socket's automatic retry loop.
+// Keep the invitation gateway on its own origin. It has no public lobby.
+let exitTimer;
+function finishExit() {
+  if (connection==='closed') return;
+  clearTimeout(exitTimer);
+  const host=session?.role==='host';
+  session?.finish();
+  socket?.forget?.();
+  const gateway=['guest','viewer'].includes(new URLSearchParams(location.search).get('private'));
+  announce('closed',host?t('Match ended','Partie terminée'):t('You left the match','Vous avez quitté la partie'),
+    gateway?t('You can close this tab.','Vous pouvez fermer cet onglet.'):t('Returning to the lobby…','Retour au salon…'));
+  socket?.close();
+  // The browser host owns the Worker. Give its final messages time to
+  // reach Direct and relay clients before unloading the host page.
+  if (!gateway) setTimeout(()=>location.replace('/?lang='+t('en','fr')),sites && host?2500:0);
+}
+function leave() {
+  if (departing || connection!=='playing') return;
+  departing=true;
+  const host=session?.role==='host';
+  announce('leaving',host?t('Ending match…','Fin de la partie…'):t('Leaving match…','Départ de la partie…'));
+  // An offline relay cannot acknowledge departure. Still let the player
+  // exit locally. The normal disconnect deadline bounds any reservation.
+  exitTimer=setTimeout(finishExit,5000);
+  sendControl({type:host?'cancel':'leave'});
+}
 
 function announce(next, headline='', detail='') {
   connection = next;
   root.dataset.connection = next;
   if (next!=='playing') {
-    closeMenus(false);
+    returnToMenu=false;
+    matchMenu?.close();
+    closeShop();
     picker.reset();
     radio.reset();
     cancelOrders();
@@ -519,9 +565,21 @@ function sample(command) {
 for (const name of ['keydown','keyup']) {
   window.addEventListener(name, event=>{
     const code = event.code;
-    if (!settings.hidden && code!=='Escape' && code!=='F3') {
-      // Leave native select, checkbox and Tab behavior intact.
+    if (code==='Escape' && name==='keydown' && !event.repeat && unlockFrame) {
+      cancelAnimationFrame(unlockFrame);
+      unlockFrame=0;
+      // Pointer unlock arrived before the radio's Escape keydown.
+      if (radioUnlock) {
+        event.stopImmediatePropagation();
+        event.preventDefault();
+        resume();
+        return;
+      }
+    }
+    if (matchMenu?.visible) {
+      // Keep Tab, Enter and native sliders/selects available to the dialog.
       event.stopImmediatePropagation();
+      matchMenu.key(event);
       return;
     }
     if (roomUI && event.target.id==='room-name' && code==='Enter' && !event.isComposing) {
@@ -538,19 +596,14 @@ for (const name of ['keydown','keyup']) {
       return;
     }
     if (connection==='playing' && !session?.managing && !event.metaKey && !event.altKey &&
-        (code==='F6' || (code==='F3' && me?.alive))) {
+        (code==='F6' || code==='F3')) {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (name==='keydown' && !event.repeat) {
         if (code==='F6' && !meter.hidden && event.shiftKey && roomUI?.saveInputs()) return;
-        if (code==='F3') toggleSettings();
-        else {meter.hidden=!meter.hidden;frames=0;meterAt=performance.now();}
+        if (code==='F3') openMenu('options');
+        else toggleNetwork();
       }
-      return;
-    }
-    if (!settings.hidden) {
-      event.stopImmediatePropagation();
-      if (code==='Escape' && name==='keydown' && !event.repeat) closeMenus();
       return;
     }
     if (name==='keydown' && connection==='playing' && me?.alive && !session?.managing &&
@@ -569,7 +622,6 @@ for (const name of ['keydown','keyup']) {
     // Always release held controls, even when a modifier was pressed later.
     if ((event.metaKey || event.altKey) && name==='keydown') return;
     if ((code==='KeyM' || code==='KeyU') && active()) return;
-    if (code==='Escape' && mouseFallback && name==='keydown' && !event.repeat) release();
     // Free flight belongs to the neutral observer and never sends inputs.
     if (viewer() && flyingKeys.has(code) && (name==='keyup' ||
         (connection==='playing' && window.__G.spectator.mode==='ghost' && !(event.target.closest?.('select') && code.startsWith('Arrow'))))) return;
@@ -584,8 +636,14 @@ for (const name of ['keydown','keyup']) {
     if (session?.managing || connection !== 'playing') return;
     if (name==='keydown' && active()) mouse.retryCapture(event);
     if (name==='keydown' && radio.keydown(event)) {
+      if (code==='Escape') radioEscapeAt=performance.now();
       picker.hide();
       event.preventDefault();
+      return;
+    }
+    if (code==='Escape') {
+      event.preventDefault();
+      if (name==='keydown' && !event.repeat) openMenu();
       return;
     }
     if (name==='keydown' && active() && board.hidden && picker.key(event)) {
@@ -660,34 +718,59 @@ window.addEventListener('mousemove',event=>{
   event.stopImmediatePropagation();
   const delta=mouse.move(event);
   if (!delta) return;
-  const sensitivity=.0021*view.weaponView.sensitivity;
-  turn(delta.dx*sensitivity,delta.dy*sensitivity);
+  const {sensitivity,invertY}=matchMenu.options;
+  const scale=.0021*view.weaponView.sensitivity*sensitivity;
+  turn(delta.dx*scale,delta.dy*scale*(invertY?-1:1));
 },true);
 document.addEventListener('mouseleave',()=>{
   if (!locked()) { keys.delete('mouse0'); keys.delete('mouse2'); }
 });
 window.addEventListener('contextmenu',event=>event.preventDefault());
-window.addEventListener('blur',()=>{closeMenus(false);release();});
+let unlockFrame=0,radioUnlock=false,radioEscapeAt=-Infinity;
+function loseFocus() {
+  cancelAnimationFrame(unlockFrame);
+  unlockFrame=0;
+  closeShop();
+  release();
+}
+window.addEventListener('blur',loseFocus);
 document.addEventListener('pointerlockchange',()=>{
+  root.classList.toggle('mouse-locked',locked());
   if (!locked()) {
     if (menuUnlockPending) {
       menuUnlockPending=false;
       const resume=resumeAfterUnlock;
       resumeAfterUnlock=false;
       if (resume && active()) captureMouse(resume);
-    } else if (me?.alive) release();
+    } else if (me?.alive && !menuOpen() && connection==='playing') {
+      // Some browsers consume Escape for pointer unlock. Defer the menu
+      // one frame so a matching keydown can handle the gesture just once.
+      radioUnlock=radio.open || performance.now()-radioEscapeAt<200;
+      release();
+      if (!document.hidden && document.hasFocus()) {
+        unlockFrame=requestAnimationFrame(()=>{
+          unlockFrame=0;
+          if (!active() || !document.hasFocus()) return;
+          if (radioUnlock) resume();
+          else openMenu();
+        });
+      }
+    }
     return;
   }
   const requested=mouse.pending;
   mouse.reset();
   if (menuOpen()) return releaseForMenu();
-  if (!requested || !active()) return document.exitPointerLock();
+  if (!requested || !active()) {
+    menuUnlockPending=true;
+    return document.exitPointerLock();
+  }
   mouseFallback=false;
   root.classList.remove('free-aim');
 });
 document.addEventListener('visibilitychange',()=>{
   frames=0; meterAt=performance.now();
-  if (document.hidden) {closeMenus(false);release();}
+  if (document.hidden) loseFocus();
   else socket?.wake?.();
 });
 if (sites) window.addEventListener('online',()=>socket?.wake?.());
@@ -705,20 +788,21 @@ function snapshot(packet) {
   me = packet.players.find(p=>p.id===seat);
   if (viewer() ? seat!==null : !me) throw Error('Unexpected assigned seat');
   if (reset || wasAlive!==!!me?.alive) {
-    closeMenus(false);
+    closeShop();
     picker.reset();
     radio.reset();
     cancelOrders();
     clearInput();
     help.hidden=true;
     if (reset) feed.clear();
+    if (wasAlive!==!!me?.alive) matchMenu.refreshControls();
     if (me?.alive) {
       look.yaw = me.yaw;
       look.pitch = me.pitch;
       turn(0,0); // A bot may return an equivalent yaw outside the input range.
       pinned=false;
       showBoard(tabHeld);
-      if (!session?.managing && !(roomUI && packet.status==='waiting')) root.focus({preventScroll:true});
+      if (!menuOpen() && !(roomUI && packet.status==='waiting')) root.focus({preventScroll:true});
     } else {
       mouseFallback=false;
       root.classList.remove('free-aim');
@@ -776,6 +860,10 @@ function connect() {
     if (ws!==socket || ws.readyState!==WebSocket.OPEN) return;
     try {
       const packet = JSON.parse(event.data);
+      if (departing) {
+        if (packet.type==='closed') finishExit();
+        return;
+      }
       if (packet.type === 'welcome') {
         state=me=boardKey=undefined;
         seat = packet.seat;
@@ -860,6 +948,7 @@ function connect() {
     }
   };
   ws.onclose = ()=>{
+    if (departing && ws===socket) return finishExit();
     if (ws!==socket || ['error','closed'].includes(connection) || (connection==='ended' && !roomUI?.enabled)) return;
     release();
     if (!retryAt) retryAt = performance.now()+(sites ? 89000 : 29000);
@@ -914,6 +1003,10 @@ window.addEventListener('pagehide',()=>{
 const operator=sites ? (id,team)=>roomUI.operator(id,team) : undefined;
 createView(playing,MATCH_ROUND_CONFIG,menuOpen,nickname,operator).then(async result=>{
   view = result;
+  matchMenu=createMatchMenu({t,root,getView:()=>view,role:()=>session?.role,
+    controls:showControls,meter,toggleNetwork,resume,leave,
+    manage() {returnToMenu=true; session.toggle(true);},
+  });
   view.observer.stats.onclick=toggleStats;
   // Import after the game initializes the shared movement definitions.
   const {createMovementPrediction}=await import('/engine/simulation/prediction.js');

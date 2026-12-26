@@ -345,3 +345,48 @@ test('limited visibility is locked for the room and never issues a viewer link',
   const restored=await join(resume(peer.hello));
   assert.equal((await restored.state()).fairPlay,true);
 });
+
+test('voluntary exit frees only the departing seat and permits immediate replacement',
+  {timeout:15000},async t=>{
+    const {join,deny}=await fixture(t);
+    const host=await join(create('coop'));
+    const {room}=host.hello;
+    const guest=await join(claim(host.hello));
+    async function watch() {
+      host.send({type:'inviteSpectator'});
+      const {invite}=await host.read('spectator',p=>p.status==='invited');
+      const viewer=await join({type:'watch',room,invite});
+      await host.read('spectator',p=>p.status==='connected');
+      return viewer;
+    }
+    const viewer=await watch();
+    const start=await host.state(s=>s.status==='playing');
+    host.send({type:'leave'});
+    assert.equal((await host.read('error')).code,'forbidden');
+    for (const client of [guest,viewer]) {
+      client.send({type:'leave',slot:0});
+      assert.equal((await client.read('error')).code,'invalidInput');
+    }
+    async function depart(peer) {
+      peer.send({type:'leave'});
+      assert.equal((await peer.read('closed')).reason,'left');
+      await peer.closed;
+      await deny(resume(peer.hello),'invalidToken');
+    }
+    await depart(guest);
+    const vacant=await host.state(s=>s.peerReserveMs===0);
+    assert.equal(player(vacant,guest.hello.seat).human,false);
+    assert.ok(vacant.tick>start.tick);
+    await viewer.state(s=>s.tick>vacant.tick);
+    await deny(claim(host.hello),'invalidInvite');
+    host.send({type:'invite'});
+    const replacement=await join(claim({room,...await host.read('invite')}));
+    assert.equal(replacement.hello.seat,guest.hello.seat);
+    await depart(viewer);
+    assert.equal((await host.read('spectator')).status,'off');
+    const watching=await watch();
+    const continued=await watching.state(s=>s.tick>vacant.tick);
+    assert.equal(continued.players.filter(p=>p.human).length,2);
+    host.send({type:'cancel'});
+    for(const peer of [host,replacement,watching])assert.equal((await peer.read('closed')).reason,'cancelled');
+  });

@@ -37,9 +37,11 @@ function overlay(className) {
 // changes always follow the match clock and the server's magazine.
 function createWeaponView(game,rules) {
   const {scopeLevels,isSniper,requiresAimedScope,suppressorDuration,aimWeight,stepAim,aimFov,aimSensitivity}=rules;
-  const baseFov=game.camera.fov;
+  // The engine reads the saved FOV before admission. Keep the live value
+  // through camera switches, round resets and transitions out of a scope.
+  const {settings}=game.game.menus;
   const motion={aim:0,lowering:false,silencerProgress:null,shotAge:Infinity};
-  let subject,weapon,linear=0,fov=baseFov,temporary;
+  let subject,weapon,linear=0,fov=settings.fov,temporary;
   const scope = overlay('cp-scope');
   const canvas = document.querySelector('.spectator-weapon');
 
@@ -47,7 +49,7 @@ function createWeaponView(game,rules) {
     if (subject) delete subject.networkWeapon;
     subject=weapon=temporary=undefined;
     linear=motion.aim=0;
-    fov=baseFov;
+    fov=settings.fov;
     motion.silencerProgress=null;
   }
 
@@ -73,7 +75,7 @@ function createWeaponView(game,rules) {
   }
 
   function update(actor,state,dt,now,localAim) {
-    if (!actor) { if (subject) reset(); return; }
+    if (!actor) { if (subject) reset(); else fov=settings.fov; return; }
     if (subject!==actor || weapon!==actor.weapon) {
       reset();
       subject=actor;
@@ -95,7 +97,7 @@ function createWeaponView(game,rules) {
     motion.aim=aimWeight(linear);
     motion.shotAge=actor.networkShot?.weapon===weapon ? Math.max(0,now-actor.networkShot.time) : Infinity;
     actor.networkWeapon=motion;
-    const target=lerp(baseFov,aimFov,motion.aim);
+    const target=lerp(settings.fov,aimFov,motion.aim);
     const rate=motion.aim>.02 && motion.aim<.98 ? 30 : 7;
     fov=lerp(target,fov,Math.exp(-rate*dt));
     if (Math.abs(fov-target)<.01) fov=target;
@@ -478,5 +480,6 @@ export async function createView(playing,config,menuOpen,nickname,operator) {
     feedback.update(match,focused ? fpv : null,!weaponView.aimed && !fpv?.scopeLevel);
   }
 
-  return {apply,render,radar,observer,weaponView,get viewTick() { return remote.viewTick; }};
+  return {apply,render,radar,observer,weaponView,menus:game.game.menus,
+    get quality(){return game.quality.name;},get viewTick(){return remote.viewTick;}};
 }

@@ -7,28 +7,12 @@
   color:var(--cream); pointer-events:none; font:600 14px/1.45 var(--f-mono); white-space:pre;
 }
 #cp-local .local-network.delayed {border-color:var(--amber);color:var(--amber)}
-#cp-local .local-settings {
-  position:absolute; z-index:4; inset:50% auto auto 50%; transform:translate(-50%,-50%);
-  padding:.9em 1em; max-height:86dvh; overflow-y:auto; width:min(26em,94vw);
-  color:var(--cream); background:rgb(11 14 16 / 96%); border-top:3px solid var(--team);
-  pointer-events:auto; box-shadow:0 12px 52px #0008;
-}
-#cp-local .local-settings header {
-  display:flex; justify-content:space-between; align-items:center; gap:.55em;
-  font:800 1.22em var(--readout); padding-bottom:.4em; border-bottom:1px solid var(--line);
-}
-#cp-local .local-settings header button {
-  font:600 .75em var(--readout); color:inherit; background:#24313a;
-  text-align:left; padding:.45em .6em; border:1px solid transparent; cursor:pointer;
-}
-#cp-local .local-settings button:hover:enabled {background:#354b54}
-#cp-local .local-settings button:focus-visible {outline:1px solid var(--team); outline-offset:-1px}
 #cp-local .local-feedback {
   position:absolute; left:50%; transform:translateX(-50%); bottom:19%;
   background:var(--plate); color:var(--amber); padding:.35em .7em; pointer-events:none;
 }
-#cp-local:has(:is(.cp-match-shop,.local-settings):not([hidden]))
-  :is(.local-network,.local-mouse,.cp-match-status,.local-label,.cp-match-money,#private-menu) {display:none}
+#cp-local:has(.cp-match-shop:not([hidden]))
+  :is(.local-network,.local-mouse,.cp-match-status,.local-label,.cp-match-money,#private-menu,#open-match-menu) {display:none}
 
 /* Use the game’s match typography, atlas, score, health and ammo styling. */
 #cp-local {
@@ -188,4 +172,74 @@
     max-height:calc(100dvh - 165px - var(--sat) - var(--sab));
   }
   #cp-local[data-team=both] .local-label { display:none; }
+}
+
+/* Reuse the solo .m-card, action buttons and options drawer. Keep the
+   modal outside the observer HUD so H cannot hide it or its focus ring. */
+#cp-local #open-match-menu {
+  pointer-events:auto; padding:.28em .6em; cursor:pointer;
+  font:inherit; font-size:.86em; background:var(--plate); border:0; color:var(--bone);
+}
+#cp-local #open-match-menu:hover {color:var(--signal)}
+body:has(#match-menu[open]) #cp-local :is(#open-match-menu,#private-menu),
+#cp-local:has(.local-notice:not([hidden])) #open-match-menu,
+#cp-local:has(.cp-radio-menu:not([hidden])) #open-match-menu,
+#cp-local:has(.cp-match-scoreboard:not([hidden])) #open-match-menu,
+#cp-local.free-aim #open-match-menu,
+#cp-local.mouse-locked #open-match-menu { display:none; }
+#match-menu {
+  position:fixed; inset:0; margin:0; padding:0; border:0; width:100%; height:100%;
+  max-width:none; max-height:none; overflow:hidden; user-select:none;
+  font:inherit; color:var(--bone); background:transparent; pointer-events:auto; -webkit-tap-highlight-color:transparent;
+}
+#match-menu::backdrop { background:rgba(6,8,10,.62); }
+#match-menu *, #match-menu *::before, #match-menu *::after { box-sizing:border-box; }
+#match-menu [hidden] { display:none !important; }
+#match-menu .m-card, #match-menu .cz-exit-dialog {
+  position:absolute; max-height:calc(100dvh - 24px - var(--sat) - var(--sab));
+  overflow-y:auto; overscroll-behavior:contain;
+}
+#match-menu .cz-exit-dialog { top:50%;left:50%;transform:translate(-50%,-50%); }
+#match-menu .cz-exit-dialog .btn { letter-spacing:.14em; padding-inline:18px; }
+#match-menu .m-h { font-size:clamp(32px,9vw,50px) !important; letter-spacing:.05em; }
+#match-menu .m-line { margin:0; color:var(--bone-dim); }
+#match-menu .m-line::before {
+  content:''; display:inline-block; background:var(--signal); width:7px; height:7px;
+  margin-right:9px; vertical-align:1px; border-radius:50%;
+}
+#match-menu .m-actions .btn { line-height:1.25; }
+#match-menu [data-action="network"] { display:flex; align-items:center; justify-content:space-between; gap:1em; }
+#match-menu [data-action="network"] span { color:var(--steel); font:500 12px var(--f-mono); letter-spacing:.05em; }
+#match-menu [data-action="network"][aria-pressed=true] span { color:var(--signal); }
+#match-menu :focus-visible { outline:2px solid var(--signal); outline-offset:3px; }
+#match-menu .primary:focus-visible { outline-color:var(--bone); }
+#match-menu .match-controls {
+  display:grid; grid-template-columns:minmax(0,38%) 1fr; align-content:start;
+  gap:12px 16px; align-items:center; font:500 17px/1.24 var(--f-label); padding-top:18px;
+}
+#match-menu .match-controls kbd {
+  justify-self:start; padding:4px 8px; color:var(--bone);
+  font:500 12px/1.4 var(--f-mono); overflow-wrap:anywhere;
+}
+#match-menu .panel-b { overscroll-behavior:contain; }
+#match-menu .m-card[inert] { left:min(50%,calc(100% - 680px)); opacity:.6; }
+@media (max-width:900px) {
+  #match-menu .m-card[inert] { display:none; }
+}
+@media (max-width:420px), (max-height:590px) {
+  #match-menu .m-card { padding:16px; }
+  #match-menu .cz-brand { margin-bottom:8px; }
+  #match-menu .m-actions { margin-top:12px; gap:6px; }
+  #match-menu .m-actions .btn { min-height:40px; padding-inline:12px; letter-spacing:.13em; }
+  #match-menu .panel-h { padding-inline:14px; gap:8px; }
+  #match-menu .tabs { gap:12px; }
+  #match-menu .tab { letter-spacing:.09em; }
+  #match-menu .panel-b { padding-inline:14px; }
+  #match-menu .seg button { letter-spacing:.06em; }
+  #match-menu .match-controls { column-gap:9px; }
+}
+@media (pointer:coarse) {
+  #cp-local #open-match-menu { min-height:44px; min-width:62px; }
+  #cp-local #open-match-menu span { display:none; }
+  #match-menu .m-actions .btn { min-height:44px; }
 }

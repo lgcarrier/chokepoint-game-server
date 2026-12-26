@@ -53,6 +53,7 @@ function open(id,role,slot) {
   const client={
     close,
     send(packet) {
+      if (packet.type==='closed') reservations.delete(binding);
       if (packet.type==='welcome') {
         if (packet.role!==role) throw Error('Unexpected admission role');
         reservations.set(binding,{room:packet.room,token:packet.token});

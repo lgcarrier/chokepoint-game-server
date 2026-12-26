@@ -415,9 +415,36 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
     // rematch lobby supplies the score until the fresh game is created.
     else if (status!=='ended' || !restricted || game.state.players.find(p=>p.id===seat.id).human)
       send(seat,journal.restore(game,TICK_RATE));
+    function detach(voluntary) {
+      if (seat.client!==client) return;
+      seat.client=null;
+      seat.queue=[];
+      seat.held=null;
+      seat.heldTicks=0;
+      if (voluntary) forget(seat);
+      else {
+        revision++;
+        seat.expires=performance.now()+reserveMs;
+      }
+      if (status==='playing' || (format && status==='waiting')) game.setController(seat.id,'bot');
+      if (lobby) {
+        cancelCountdown();
+        notify(lobbyState());
+        if (format && status==='waiting') broadcast();
+      }
+    }
     return {
       input(packet) {
         if (seat.client!==client) return false;
+        if (packet.type==='leave') {
+          // The session owns exactly one seat. A late transport close
+          // must never reserve this seat again or release its replacement.
+          if (Object.keys(packet).length!==1) return false;
+          detach(true);
+          client.send({type:'closed',reason:'left'});
+          client.close();
+          return true;
+        }
         if (packet.type==='lobby') return configure(seat,packet);
         if (packet.type==='pong') {
           seat.latency.echo(packet.id,performance.now());
@@ -425,21 +452,7 @@ export function createRoom(mode,{lobby,reserveMs=lobby?.format ? 90_000 : 30_000
         }
         return status!=='playing' || receive(game,seat,packet,lobby);
       },
-      leave() {
-        if (seat.client!==client) return;
-        revision++;
-        seat.client=null;
-        seat.queue=[];
-        seat.held=null;
-        seat.heldTicks=0;
-        seat.expires=performance.now()+reserveMs;
-        if (status==='playing' || (format && status==='waiting')) game.setController(seat.id,'bot');
-        if (lobby) {
-          cancelCountdown();
-          notify(lobbyState());
-          if (format && status==='waiting') broadcast();
-        }
-      },
+      leave() { detach(false); },
     };
   }
 

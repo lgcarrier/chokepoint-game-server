@@ -1,6 +1,6 @@
 // A link authorizes a single admission. Only the per-seat token can resume.
 // Keep it in the current tab and never put it in a URL or diagnostics.
-export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
+export function privateMatch({mode,root,notice,t,release,send,onDismiss,sites=false}) {
   const url=new URL(location.href);
   const access=url.searchParams.get('private');
   if (!access) return;
@@ -319,7 +319,7 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
       send({type:'invite',slot:Number(picker.value)});
     }
   };
-  byId('dismiss-private').onclick=dismiss;
+  byId('dismiss-private').onclick=()=>toggle();
   cancel.onclick=()=>{
     if (connection==='playing' && performance.now()>confirmUntil) {
       confirmUntil=performance.now()+4000;
@@ -368,18 +368,20 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
     panel.hidden=true;
     if (connection==='playing') notice.hidden=true;
   }
-  function toggle() {
+  function toggle(fromMenu=false) {
     if (role!=='host' || connection!=='playing') return;
     release();
-    if (managing) return dismiss();
+    if (managing) {dismiss();onDismiss();return;}
     managing=true;
+    byId('dismiss-private').textContent=fromMenu ?
+      t('Back to menu','Retour au menu') : t('Back to match','Retour au jeu');
     if (document.pointerLockElement) document.exitPointerLock();
     notice.hidden=false;
     panel.hidden=false;
     if (!format && peer===0 && !field.value && !loading) send({type:'invite'});
     controls();
   }
-  menu.onclick=toggle;
+  menu.onclick=()=>toggle();
   function controls() {
     if (role!=='host' || connection!=='playing') return;
     if(format){
@@ -413,7 +415,7 @@ export function privateMatch({mode,root,notice,t,release,send,sites=false}) {
     peerDeadline=performance.now()+(peer || 0);
     if (packet.status==='playing' && peer===null && (field.value || loading)) {
       updateLink({});
-      if (managing) dismiss();
+      if (managing) {dismiss();onDismiss();}
     }
     if (changed) controls();
   }

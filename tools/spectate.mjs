@@ -78,8 +78,17 @@ async function exercise({page,dead}) {
   }
   assert.equal(allies.length,4);
   await follow(seat,'fpv');
+  // A death and an actor reset must not dismiss an active confirmation.
+  const menu=page.locator('#match-menu[open]');
+  const confirm=menu.locator('[data-action=confirm]');
+  await page.keyboard.press('Escape');
+  await menu.locator('[data-action=leave]').click();
   dead.add(seat);
   await dock.waitFor();
+  assert.ok(await confirm.isVisible());
+  await page.keyboard.press('Escape');
+  await menu.locator('[data-action=resume]').click();
+  await menu.waitFor({state:'hidden'});
   assert.equal(await camera.inputValue(),'third');
   assert.deepEqual(await camera.locator('option').allTextContents(),role==='host' ?
     ['Third person','First person'] : ['Troisième personne','Première personne']);
@@ -155,8 +164,15 @@ async function exercise({page,dead}) {
   await page.keyboard.press('v');
   assert.deepEqual(await page.evaluate(()=>window.__spectator.targets()),[]);
   assert.equal(await page.evaluate(()=>window.__G.spectator.target),null);
+  await page.keyboard.press('Escape');
+  await menu.locator('[data-action=leave]').click();
   dead.clear();
   await follow(seat,'fpv');
+  assert.ok(await confirm.isVisible());
+  assert.equal(await page.evaluate(()=>document.pointerLockElement===null),true);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await menu.waitFor({state:'hidden'});
   await dock.waitFor({state:'hidden'});
   await page.locator('#cp-local .h-cross .c-dot').waitFor();
   console.log(mode,role,seat,'spectator controls, team restrictions and return to player passed');

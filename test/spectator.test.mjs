@@ -112,3 +112,30 @@ test('watching a waiting room neither starts its clock nor extends its waiting d
   assert.ok(viewer.closed && viewer.last.reason==='expired');
   assert.equal(rooms.size,0);
 });
+
+test('voluntary guest and viewer exits revoke HTTPS grants without reserving a replacement',t=>{
+  const {rooms,owner,host,link,ticket}=fixture(t);
+  const guest=client(),viewer=client();
+  const playerGrant=rooms.redeem(ticket),viewerGrant=rooms.redeem(link());
+  const player=rooms.connectGuest(guest,playerGrant);
+  const watcher=rooms.connectGuest(viewer,viewerGrant);
+  for(const [session,peer,grant] of [[watcher,viewer,viewerGrant],[player,guest,playerGrant]]) {
+    assert.ok(session.input({type:'leave'}));
+    assert.ok(peer.closed);
+    assert.deepEqual(peer.last,{type:'closed',reason:'left'});
+    assert.ok(!rooms.authorized(grant.key));
+    assert.equal(rooms.connectGuest(client(),grant).error,'invalidToken');
+  }
+  assert.equal(owner.spectator.status,'off');
+  host.input({type:'invite'});
+  const replacement=rooms.redeem({...ticket,invite:owner.last.invite});
+  const next=rooms.redeem(link());
+  rooms.connectGuest(client(),replacement);
+  rooms.connectGuest(client(),next);
+  for(const previous of [player,watcher]) {
+    previous.leave();
+    assert.equal(previous.input({type:'leave'}),false);
+  }
+  assert.equal(owner.spectator.status,'connected');
+  assert.equal(rooms.connectGuest(client(),replacement).error,'seatBusy');
+});

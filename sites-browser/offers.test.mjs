@@ -101,3 +101,14 @@ test('the latest seat registration wins, expires on the original clock and retir
   await room.channels.get('guest2').poll();
   assert.deepEqual(packets,[{type:'invite',slot:2,failed:true}]);
 });
+
+test('a terminal host packet closes the transport even if the simulation stops before its close event',async t=>{
+  const prior=globalThis.Worker;
+  const events=[];
+  globalThis.Worker=class {terminate(){events.push('stopped')}};
+  t.after(()=>{if(prior===undefined)delete globalThis.Worker;else globalThis.Worker=prior});
+  const room=new BrowserRoom({deliver:p=>events.push(p.reason),closed:()=>events.push('closed'),reject:assert.fail},false);
+  room.worker.onmessage({data:{id:'host',type:'message',packet:{type:'closed',reason:'cancelled'}}});
+  await nextTurn();
+  assert.deepEqual(events,['stopped','cancelled','closed']);
+});

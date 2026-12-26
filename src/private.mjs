@@ -79,7 +79,7 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
       viewer=next;
       owner?.send({type:'spectator',...spectatorInfo()});
     }
-    function resetViewer(inviting) {
+    function resetViewer(inviting,reason='revoked') {
       const old=viewer;
       // Invalidate credentials and remove the subscriber immediately. A
       // pending socket close must never reserve the replacement's slot.
@@ -87,7 +87,7 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
       if (old?.client) {
         peers.delete(old.client);
         old.session.leave();
-        old.client.send({type:'closed',reason:'revoked'});
+        old.client.send({type:'closed',reason});
         old.client.close();
       }
       setViewer(inviting ? {status:'invited',invite:newSecret(),until:performance.now()+inviteMs} : undefined);
@@ -117,6 +117,11 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
       setViewer(current);
       return {
         input(packet) {
+          if (packet.type==='leave') {
+            if (viewer!==current || !only(packet)) return false;
+            resetViewer(false,'left');
+            return true;
+          }
           const lobbyCommand=lobby && packet.type==='lobby';
           const slotInvite=format && packet.type==='invite' && only(packet,'slot') && guestSlot(packet.slot);
           if (!lobbyCommand && !slotInvite && (!hostCommands.has(packet.type) || !only(packet))) return false;
@@ -146,6 +151,11 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
     function attach(client,token,slot,remote) {
       let host;
       const session=game.join({
+        close() {
+          peers.delete(client);
+          if (remote && grant===remote) grant=undefined;
+          client.close();
+        },
         send(packet) {
           if (packet.type==='welcome') {
             host=lobby ? packet.role==='host' : packet.seat===modes.get(mode)[0];
@@ -176,6 +186,13 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
         input(packet) {
           if (closed) return true;
           if (!peers.has(client)) return false;
+          // Hosts end the room explicitly via cancel. Never let a host
+          // abandon its own seat through the guest-only departure path.
+          if (host && packet.type==='leave') {
+            if (!only(packet)) return false;
+            client.send({type:'error',code:'forbidden'});
+            return true;
+          }
           if (!hostCommands.has(packet.type)) return session.input(packet);
           const seatInvite=format && packet.type==='invite';
           if (seatInvite && (!only(packet,'slot') || !guestSlot(packet.slot))) return false;

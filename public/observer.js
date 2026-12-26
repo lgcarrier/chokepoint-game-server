@@ -42,6 +42,14 @@ export function createObserver(playing,game,camera,nickname) {
   let snapshot,team,listKey,cardKey;
   const touch=matchMedia('(pointer: coarse)').matches;
   const flight=document.createElement('div');
+  let flightPointer;
+  function stopFlight() {
+    if (flightPointer) {
+      const {button,id}=flightPointer;
+      if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
+      flightPointer=undefined;
+    }
+  }
   if (touch) {
     stats.textContent='Scores';
     el('[data-spec=hud]').textContent=t('Hide','Masquer');
@@ -65,7 +73,9 @@ export function createObserver(playing,game,camera,nickname) {
     flight.onpointerdown=event=>{
       const button=event.target.closest('button');
       if (!button || game.spectator.mode!=='ghost') return;
+      stopFlight();
       button.setPointerCapture(event.pointerId);
+      flightPointer={button,id:event.pointerId};
       const speed=button.dataset.spec==='forward' ? 7 : -7;
       let last=performance.now();
       function move(now) {
@@ -186,5 +196,5 @@ export function createObserver(playing,game,camera,nickname) {
     refresh();
   };
   el('[data-spec=hud]').onclick=toggleHUD;
-  return {sync,cycle,toggleHUD,stats,toggleCamera:()=>switchMode(mode.options[(mode.selectedIndex+1)%mode.length].value)};
+  return {sync,cycle,toggleHUD,stats,stopFlight,toggleCamera:()=>switchMode(mode.options[(mode.selectedIndex+1)%mode.length].value)};
 }

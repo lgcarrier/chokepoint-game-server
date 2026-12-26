@@ -106,7 +106,15 @@ Based on the Phase 7 accelerated runs, two player streams together used about 0.
 
 ### Controls
 
-Once both players are in the match, click inside the game to aim. Closing the buy menu with B or Esc immediately restores mouse aim. If the browser blocks capture, you can aim within the window. Moving with WASD or pressing a mouse button retries capture while performing that action. Use the arrow keys to turn if you reach the edge of the window. Press Esc to release the mouse. When testing two clients on one computer, only the focused window receives keyboard and mouse input.
+Press **Esc** or select **Menu** for the match menu. The clock, opponents and teammates keep moving. You can still take damage. Use **Back to match** or **Esc** to return to play. With the buy menu, radio or a submenu open, **Esc** backs out one level first.
+
+* A guest can confirm **Leave match**. A bot takes over and the seat opens for a fresh invitation.
+* A viewer can confirm **Stop watching** to free the spectator slot.
+* The host can select **Manage match** for invitations or **End match** to disconnect everyone after confirmation.
+
+Leaving takes you to the lobby. The invitation-only HTTPS gateway has no lobby and shows a safe-to-close message instead. A network interruption still reserves your seat for reconnection.
+
+Once both players are in the match, click inside the game to aim. Closing the buy menu with B or Esc immediately restores mouse aim. If the browser blocks capture, you can aim within the window. Moving with WASD or pressing a mouse button retries capture while performing that action. Use the arrow keys to turn if you reach the edge of the window. When testing two clients on one computer, only the focused window receives keyboard and mouse input.
 
 | Key | Action |
 | --- | --- |
@@ -124,11 +132,12 @@ Once both players are in the match, click inside the game to aim. Closing the bu
 | B or P, O | Open or close the buy menu, open Equipment |
 | F1 / F2 | Auto-buy / rebuy |
 | 7 / 8 / 9 / 0, comma / period with menus closed | Buy frag / flash / smoke / kit, buy one primary / pistol ammo pack |
-| F3 | Toggle fast switching (on by default), bind grenade keys and change or disable the ping. With fast switching off, click to confirm a number or wheel selection. Q and dedicated grenade keys remain instant. |
+| F3 | Open options for graphics, sound, mouse, field of view, fullscreen where supported, weapon switching and radio. |
 | F6 | Toggle FPS, round trip, server tick rate, p99 step cost, snapshot age and prediction diagnostics. |
 | Hold Tab | Show both teams, round scores, kills, deaths and objective points. While alive, expand the radar too. |
 | M, hold Alt, U | Switch between hybrid and retro radar, expand the radar, activate a Spec-Ops drone scan in hybrid mode |
-| Hold F4, Esc | Show controls, close the host menu or release the pointer |
+| Hold F4 | Show controls |
+| Esc | Open the match menu, step back or resume |
 | I | Manage private match as host |
 | Space, Shift + Space while watching | Follow the next or previous living player |
 | V, H while watching | Switch cameras, hide or restore the HUD |
@@ -170,6 +179,7 @@ The table omits the two version fields on opening messages. For limited visibili
 | `{"type":"inviteSpectator"}` | Host only. Create a distinct one-use viewing link and replace any viewer. |
 | `{"type":"watch","room":"…","invite":"…"}` | Consume the viewer invitation and subscribe with `role: "spectator"` and `seat: null`. |
 | `{"type":"revokeSpectator"}` | Host only. Remove viewer access without closing either player socket. |
+| `{"type":"leave"}` | A guest or spectator gives up their own slot immediately. The server replies with `closed` and reason `left`. A dropped socket without this message keeps the reconnect window. |
 | `{"type":"cancel"}` | Host only. Invalidate the room and close its connections. |
 
 The public room UUID grants no access. The link carries a random 32-byte secret in the fragment of `/invite/<mode>/<room>#<secret>`. The separate spectator URL uses `/watch/<mode>/<room>#<secret>`. The browser removes the fragment from the address bar and submits the secret in the first WebSocket message. Copying the resulting game page cannot admit a new player. The player token is scoped to the room in session storage. Invitations and tokens are excluded from shared snapshots and browser diagnostics. The host receives the remaining lifetime of any outstanding invitation on resume.
@@ -213,6 +223,7 @@ Run these checks in `chokepoint-game-server` after building the game and install
 ```sh
 npm test
 npm run test:phase7
+npm run test:menu
 npm run test:soak
 npm run test:private
 npm run test:private:tls
@@ -236,6 +247,8 @@ node --test sites-browser/*.test.mjs sites-relay/*.test.mjs
 node sites-browser/build.mjs
 node sites-browser/test.mjs
 ```
+
+The `test:menu` browser check uses three Chrome profiles and real invitations. It verifies the live match clock, input release and mouse recapture, settings persistence, replacement players and spectators, and a host ending the match. With the local multiplayer Site preview running, use `node sites-browser/site-menu.mjs` to exercise the browser host, including a touch-emulated spectator.
 
 The `test:phase7` browser check uses separate English and French Chrome profiles. It covers restricted versus, the scoreboard, a server-confirmed purchase, diagnostics, host recovery, match closure and a stale page that must stop before connecting. The regular Node tests also exercise two players at 50, 100 and 200 ms RTT with jitter, blocked releases, a 400 ms upstream stall and a 650 ms downstream stall. These delays simulate ordered delivery over a stalled connection.
 

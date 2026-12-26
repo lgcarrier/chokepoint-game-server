@@ -827,7 +827,10 @@ export class BrowserRoom {
         }
         return;
       }
-      for (const ch of this.channels.values()) if(ch.workerId===data.id){
+      for (const [role,ch] of this.channels) if(ch.workerId===data.id){
+        // Keep the outgoing path alive for the final acknowledgement.
+        // The next Worker event closes the session and would drop Direct.
+        if(data.packet?.type==='closed')return this.retire(role,data.packet.reason);
         if(data.packet?.type==='welcome'){
           ch.token=data.packet.token;
           ch.admit(ch.id);
@@ -875,6 +878,7 @@ export class BrowserRoom {
       ch.workerId=ch.id=null;
     };
     const ch=new Channel({...info,allowDirect:this.allowDirect,rtc:this.rtc},'host',(id,packet)=>{
+      if(this.channels.get(key)!==ch)return;
       if(!packet){if(id===ch.id)leave();return}
       if(ch.id!==id) {
         if(!['join','resume','watch'].includes(packet.type))return;
@@ -931,8 +935,13 @@ export class BrowserRoom {
         if(item.status==='invited')item.status='off';
       }
     }
-    this.socket.deliver(packet);
-    if(packet.type==='closed')this.shutdown(packet.reason);
+    if(packet.type==='closed'){
+      // Terminating the simulation can discard its final close event.
+      // Deliver the reason first, then finish both host transport variants.
+      this.shutdown(packet.reason);
+      this.socket.deliver(packet);
+      this.socket.closed();
+    }else this.socket.deliver(packet);
   }
   retire(role,reason='revoked'){
     const ch=this.channels.get(role);
@@ -1102,6 +1111,7 @@ export class MatchTransport {
       this.channel?.timing?.reset();
     }
     if(packet.type==='state')this.inputs.acknowledge(packet.ack,performance.now());
+    if(packet.type==='closed')this.forget();
     this.onmessage?.({data:JSON.stringify(packet)});
   }
   retryDirect(){
@@ -1115,6 +1125,16 @@ export class MatchTransport {
   wake(changed=false){
     if(this.owner)this.owner.wake(changed);
     else wakeLink(this.channel,changed);
+  }
+  // Only a terminal departure invalidates the return ticket. A socket
+  // loss, reload or stale callback must preserve a newer admission.
+  forget(){
+    if(!this.channel)return;
+    const {room,role,key}=this.channel.meta;
+    const name='frimas.channel.'+role+'.'+room;
+    try{
+      if(JSON.parse(sessionStorage.getItem(name))?.key===key)sessionStorage.removeItem(name);
+    }catch{}
   }
   reject(code){this.deliver({type:'error',code});this.closed()}
   closed(){

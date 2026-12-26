@@ -188,13 +188,23 @@ try {
       send('g2',{...report,clear:true});
       await wait(()=>captain.inputHealth?.clear,'timing revocation bypasses cooldown');
       send('f',sample);
-      send('f',{type:'revokeSpectator'});
-      await wait(()=>viewer.transportClosed,'spectator left custom match');
+      send('h',{type:'leave'});
+      await wait(()=>viewer.transportClosed && viewer.closed?.reason==='left' &&
+        captain.spectator?.status==='off','spectator left custom match');
+      await deny('old-viewer','spectator',{type:'resume',room:customRoom,token:viewer.welcome.token},'invalidToken');
+      send('g2',{type:'leave'});
+      await wait(()=>g2.transportClosed && g2.closed?.reason==='left' &&
+        captain.lobby.players[9].reserveMs===0,'guest released custom slot');
+      await deny('old-guest','guest',{type:'resume',room:customRoom,slot:9,token:g2.welcome.token},'invalidToken');
+      send('f',{type:'invite',slot:9});
+      await wait(()=>captain.invite?.slot===9,'guest replacement invitation');
+      const g3=open('g3','guest',{type:'join',room:customRoom,slot:9,invite:captain.invite.invite});
+      await wait(()=>g3.welcome && captain.lobby.players[9].connected,'immediate guest replacement');
       check(!captain.hostChecks.rows.length && !viewer.hostChecks,'checks disabled in play');
       return result;
     } finally { worker.terminate(); }
   },{build:gameBuild,protocol});
-  console.log('Frimas worker passed co-op, reconnect, spectator, lobby countdown, filtered versus, private host checks and guest input sharing',summary);
+  console.log('Frimas worker passed co-op, reconnect, spectator, lobby countdown, filtered versus, private host checks, guest input sharing and voluntary exits',summary);
 } finally {
   await browser?.close();
   http.close();

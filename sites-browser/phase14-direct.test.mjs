@@ -190,3 +190,28 @@ test('only the selected ICE pair contributes to a private address-free route cat
   await refresh();
   assert.deepEqual(paths,['host',undefined,'mapped','mapped']);
 });
+
+test('only the departing transport forgets its Sites return ticket',async t=>{
+  setup(t);
+  const storage=new Map();
+  replace(t,'sessionStorage',{getItem:key=>storage.get(key),setItem:(k,v)=>storage.set(k,v),
+    removeItem:key=>storage.delete(key)});
+  t.mock.method(Channel.prototype,'start',()=>{});
+  const room=randomUUID(),name='frimas.channel.guest2.'+room;
+  const spectator='frimas.channel.spectator.'+room;
+  storage.set(spectator,'unchanged');
+  const old=new MatchTransport();
+  await turn();
+  await old.join({type:'join',room,slot:2,invite:secret()});
+  old.closed();
+  assert.ok(storage.has(name),'ordinary connection loss must allow a resume');
+  const fresh=new MatchTransport();
+  await turn();
+  await fresh.join({type:'join',room,slot:2,invite:secret()});
+  old.forget();
+  assert.ok(storage.has(name),'stale close must not remove the new ticket');
+  fresh.deliver({type:'closed',reason:'left'});
+  assert.ok(!storage.has(name));
+  assert.equal(storage.get(spectator),'unchanged');
+  fresh.closed();
+});

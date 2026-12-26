@@ -264,3 +264,33 @@ test('an intervening arrival cannot silently turn a move into a host swap or rel
   assert.ok(host.input({...release(1),revision:host.lobby.revision}));
   assert.equal(host.lobby.players[1].reserveMs,0);
 });
+
+test('voluntary exit follows the assigned slot across team swaps and keeps other guests live',t=>{
+  const {host,join,advance,open,claim,deny,resume}=fixture(t,{ops:2,mrc:1,bots:false});
+  const guest=join(1),other=join(2);
+  host.input(move(0,1));
+  guest.input({...ready,name:'Le visiteur'});
+  other.input(ready);
+  host.input(ready);
+  advance(3000);
+  assert.equal(host.lobby.stage,'playing');
+  assert.equal(guest.input({type:'leave',slot:2}),false);
+  assert.equal(guest.input({type:'leave'}),true);
+  assert.equal(guest.closed.reason,'left');
+  assert.equal(host.lobby.players[1].reserveMs,0);
+  assert.equal(host.lobby.players[1].name,'');
+  assert.equal(other.lobby.players[2].connected,true);
+  advance(84);
+  assert.equal(actor(host,'OPS-0').human,false);
+  assert.equal(actor(host,'OPS-1').human,true);
+  deny(resume(guest),'invalidToken');
+  host.input({type:'invite',slot:1});
+  const replacement=open(claim(host.invite));
+  assert.equal(replacement.welcome.seat,'OPS-0');
+  guest.leave();
+  assert.equal(guest.input({type:'leave'}),false);
+  assert.equal(host.lobby.players[1].connected,true);
+  other.leave();
+  assert.equal(host.lobby.players[2].reserveMs,90_000);
+  assert.equal(open(resume(other)).welcome.slot,2);
+});
