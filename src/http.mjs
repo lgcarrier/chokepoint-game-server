@@ -12,7 +12,7 @@ const types = {'.js':'text/javascript','.json':'application/json','.html':'text/
 
 export function matchURL(mode,access,room,lang) {
   const params = new URLSearchParams({map:'frontenac',variant:'defusal',localMatch:mode,seed,dbg:1,
-    spectator:1,manual:1,cam:'fpv',q:'high',dynres:0,rules:'chokepoint',
+    spectator:1,manual:1,cam:'fpv',rules:'chokepoint',
     bots:'tactical',policy:'scripted',layer:'coastal-wind',hour:12});
   if (access) params.set('private',access);
   if (room) params.set('room',room);

@@ -1,6 +1,10 @@
 // Exact paths for the authenticated Frimas guest. Adding a file to dist or
 // public must never make it remotely readable by default. The gateway checks
 // the session, canonical path, query and resolved file before serving it.
+import {existsSync, readFileSync, readdirSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {join} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {operatorRoster} from './operators.mjs';
 const files=new Set();
 const words=text=>text.trim().split(/\s+/);
@@ -18,7 +22,7 @@ allow('/engine',`
   physics.js player.js radar.js radio.js runtime.js shadows.js spectator.js start.js synthesis.js
   world.js
 `);
-scripts('/engine/audio','banks emitters scene sound');
+scripts('/engine/audio','banks emitters packs scene sound');
 scripts('/engine/bots','combat decisions defusal escort navigation policy rescue tactics');
 scripts('/engine/combat','arsenal equipment firearms flashbang inventory');
 scripts('/engine/practice','format');
@@ -31,7 +35,7 @@ scripts('/engine/simulation',`
   clearance collision defusal equipment flashbang hearing hit-volumes human-movement prediction radio
   round-bots round sounds
 `);
-scripts('/engine/sprites','actors atlas c4 carrier controller gear operator operator-picker visitor');
+scripts('/engine/sprites','actors atlas c4 carrier controller gear gear-preload network-gear opening-sheets operator operator-picker view-cache visitor');
 allow('/local','client.css client.js connection.js private.css private.js reconciliation.js view.js observer.js');
 
 // The standard boot imports mods.js and its shared kit definitions. Several
@@ -82,6 +86,19 @@ allow('/assets/hud/items',`
   killfeed_atlas_outline.png killfeed_atlas@2x_outline.png
   stats_atlas.png stats_atlas@2x.png stats_atlas_mono.png stats_atlas@2x_mono.png
 `);
+
+// Audio packs are optional and generated at build time. Only expose verified
+// release names, never an arbitrary file added to the pack directory.
+const gameRoot=process.env.CHOKEPOINT_GAME_DIR || fileURLToPath(new URL('../../chokepoint-game',import.meta.url));
+const packDir=join(gameRoot,'dist/assets/audio/packs');
+if (existsSync(packDir)) for(const entry of readdirSync(packDir,{withFileTypes:true})) {
+  const match=/^(?:arsenal|effects|steps|radio-en|radio-fr)-([a-f0-9]{16})\.json$/.exec(entry.name);
+  if (!match || !entry.isFile()) continue;
+  const data=readFileSync(join(packDir,entry.name));
+  if (data.length>1024*1024 || createHash('sha256').update(data).digest('hex').slice(0,16)!==match[1])
+    throw Error('Unexpected sound pack '+entry.name);
+  files.add('/assets/audio/packs/'+entry.name);
+}
 
 // These banks are loaded by the shared combat audio engine, including both
 // teams' radio clips in the guest's preferred language.

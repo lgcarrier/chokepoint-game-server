@@ -369,6 +369,8 @@ export function createSnapshotRoster(state,remote,nickname,operator) {
 
 export async function createView(playing,config,menuOpen,nickname,operator) {
   const game = await ready();
+  const { VintageAssets } = await import('/engine/sprites/atlas.js');
+  const { createNetworkGear } = await import('/engine/sprites/network-gear.js');
   const rules = await import('/engine/combat/firearms.js');
   const {createGrenadeSimulation} = await import('/engine/simulation/equipment.js');
   const {FlashbangExposure} = await import('/engine/simulation/flashbang.js');
@@ -378,6 +380,13 @@ export async function createView(playing,config,menuOpen,nickname,operator) {
   const state = game.matchRounds.state;
   const remote=createRemoteMotion(window.CZ.movement.tuck);
   const {roster,radarPlayers,radarState,sync}=createSnapshotRoster(state,remote,nickname,operator);
+  // Network seats use the spectator camera. Its visible loadout belongs
+  // to this recipient, including any restricted view of the other team.
+  const gear = game.networkGear = createNetworkGear(game.THREE, VintageAssets, {
+    limited:navigator.deviceMemory <= 4 || game.quality.name==='low',
+    skinFor:id=>roster.get(id)?.skin,
+  });
+  window.addEventListener('pagehide',()=>gear.dispose(),{once:true});
   let current, local, received, interval;
   const {createTacticalRadar}=await import('/engine/radar.js');
   const feedback=window.CZ.createSpectatorFeedback(playing,game.camera);
@@ -427,6 +436,7 @@ export async function createView(playing,config,menuOpen,nickname,operator) {
     local = roster.get(seat);
     if (seat!==null && !local) throw Error('Missing assigned seat');
     observer.sync(snapshot,local);
+    gear.update(snapshot,seat,game.spectator.target?.id);
     game.matchRounds.snapshotCues?.(snapshot,fresh);
     if (document.hidden) state.events.length = 0;
     else {
@@ -459,6 +469,7 @@ export async function createView(playing,config,menuOpen,nickname,operator) {
     const fpv=game.spectator.mode==='fpv' ? game.spectator.target : null;
     const now=state.elapsed+progress*interval;
     weaponView.update(fpv,state,dt,now,fpv===local ? aimHeld : undefined);
+    game.render.suspendAdaptation=current.status!=='playing' || !!menuOpen();
     game.matchQA.step(seconds);
     game.matchRounds.radio.update(seconds);
     effects.render(state.elapsed,fpv?.observation ?? fpv);

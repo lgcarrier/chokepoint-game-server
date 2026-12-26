@@ -356,7 +356,7 @@ async function play(browser,createContext,origin,mode,wireDelayMs) {
     const response=await guest.reload(navigation);
     // Check the actual reload request, not just the sanitized URL after admission.
     const reloadURL=new URL(response.url());
-    check(reloadURL.searchParams.get('prewarm')==='0' && reloadURL.searchParams.get('q')==='high');
+    check(reloadURL.searchParams.get('prewarm')==='0' && !reloadURL.searchParams.has('q') && !reloadURL.searchParams.has('dynres'));
     const resumed=await ready(guest,'guest',guestSeat,'playing',mode);
     check(resumed.room===a.room && resumed.tick>prior && resumed.build===a.build);
     await host.waitForFunction(({seat,tick})=>{
