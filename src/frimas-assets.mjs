@@ -32,7 +32,7 @@ scripts('/engine/props',`
 `);
 scripts('/engine/rules','buy config demolition simulation vip');
 scripts('/engine/simulation',`
-  clearance collision defusal equipment flashbang hearing hit-volumes human-movement prediction radio
+  clearance collision defusal equipment flashbang hearing hit-volumes hostage-frames human-movement prediction radio
   round-bots round sounds
 `);
 scripts('/engine/sprites','actors atlas c4 carrier controller gear gear-preload gear-renderer network-gear opening-sheets operator operator-picker view-cache visitor');
@@ -76,7 +76,7 @@ allow('/rendering/smaa','area.png search.png shaders.js');
 scripts('/vendor/three','three.core.min three.module.min');
 
 allow('/assets/launcher',`
-  backgrounds/frimas.webp vintage-maps/frontenac.jpg loading/frimas.webp loading/snow.webp
+  reticle.svg backgrounds/frimas.webp vintage-maps/frontenac.jpg loading/frimas.webp loading/snow.webp
   loading/c_squadron.webp loading/free_rifles-c4.webp
 `);
 allow('/assets/hud','symbols.svg');
