@@ -1,21 +1,21 @@
-// Package only the official Frimas assets needed by the Sites match. Never
+// Package only the official multiplayer assets needed by the Sites match. Never
 // copy a whole checkout, a server directory, installed maps or a user's data.
 import {constants} from 'node:fs';
 import {copyFile,lstat,mkdir,readFile,realpath,rm,stat,writeFile} from 'node:fs/promises';
 import {dirname,join,resolve} from 'node:path';
-import {fileURLToPath,pathToFileURL} from 'node:url';
+import {pathToFileURL} from 'node:url';
 import {frimasAssets} from '../src/frimas-assets.mjs';
+import {dist, MULTIPLAYER_MAPS} from '../src/game.mjs';
 
-const dist=fileURLToPath(new URL('../../chokepoint-game/dist/',import.meta.url));
 const simulation=['frimas','frimas-world','human-combat','human-controllers'];
 const notices=['THIRD_PARTY_NOTICES.md','vendor/three/LICENSE','rendering/smaa/LICENSE.txt'];
 
 async function source(path) {
   if (!/^(?:[\w-]+\/)*[\w@.-]+$/.test(path) || path.includes('..') || path.endsWith('.cpmap'))
-    throw Error('Invalid Frimas asset path: '+path);
+    throw Error('Invalid multiplayer asset path: '+path);
   const file=join(dist,path);
   if (!(await lstat(file)).isFile() || await realpath(file)!==file)
-    throw Error('Frimas asset must be a regular file without symlinks: '+path);
+    throw Error('multiplayer asset must be a regular file without symlinks: '+path);
   return file;
 }
 
@@ -26,23 +26,28 @@ function hasAtlas(path,roster) {
   return !key || roster.heldItems[key[1]]?.includes(key[2]);
 }
 
-async function singleMission() {
+export async function multiplayerCatalog() {
   const registry=JSON.parse(await readFile(await source('registry.json'),'utf8'));
-  const map=registry.find(row=>row.id==='frontenac');
-  const mission=map?.variants.find(row=>row.id==='defusal');
   const worlds=await readFile(await source('maps/official/worlds.js'),'utf8');
   const data=JSON.parse(worlds.replace(/^export const worlds = /,'').replace(/;\s*$/,''));
-  if (!mission || map.package || !data.frontenac) throw Error('Build the official Frimas mission first');
+  const maps=[], bounds={};
+  for (const id of MULTIPLAYER_MAPS) {
+    const map=registry.find(row=>row.id===id);
+    const mission=map?.variants.find(row=>row.id==='defusal');
+    if (!mission || map.package || !data[id]) throw Error('Missing official Defusal map '+id);
+    maps.push({...map,variants:[mission]});
+    bounds[id]=data[id];
+  }
   return new Map([
-    ['registry.json',JSON.stringify([{...map,variants:[mission]}])+'\n'],
-    ['maps/official/worlds.js','export const worlds = '+JSON.stringify({frontenac:data.frontenac})+';\n'],
+    ['registry.json',JSON.stringify(maps)+'\n'],
+    ['maps/official/worlds.js','export const worlds = '+JSON.stringify(bounds)+';\n'],
   ]);
 }
 
 export async function prepareSitesAssets(destination) {
   const directory=resolve(destination);
   const roster=JSON.parse(await readFile(await source('assets/vintage/roster.json'),'utf8'));
-  const filtered=await singleMission();
+  const filtered=await multiplayerCatalog();
   const paths=new Set(notices);
   for (const name of simulation) paths.add('engine/simulation/'+name+'.js');
   for (const url of frimasAssets()) {

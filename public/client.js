@@ -30,7 +30,9 @@ if (sites) {
   if (lang==='fr'||lang==='en') window.CZMapLanguage?.choose(lang);
   document.documentElement.lang=window.CZMapLanguage?.language==='fr'?'fr-CA':'en';
 }
-const mode = new URLSearchParams(location.search).get('localMatch');
+const params = new URLSearchParams(location.search);
+const mode = params.get('localMatch'), mapId = params.get('map');
+let mapName;
 const { t, itemName, putIcon, killFeed } = window.CPCombatUI;
 const root = document.createElement('section');
 root.id = 'cp-local';
@@ -39,7 +41,7 @@ root.className = 'cp-round-ui';
 root.dataset.spectatorWorld = '';
 root.innerHTML = `
   <section class="local-notice" role="status" hidden>
-    <small>FRIMAS &nbsp; / &nbsp; ${t('BOMB DEFUSAL', 'DÉSAMORÇAGE')}</small>
+    <small><b></b> &nbsp; / &nbsp; ${t('BOMB DEFUSAL', 'DÉSAMORÇAGE')}</small>
     <strong></strong><span></span>
     <a target="_blank" rel="noopener" hidden>${t('Open second client', 'Ouvrir le deuxième client')} ↗</a>
   </section>
@@ -863,6 +865,7 @@ function connect() {
   if (version && version!==protocol+'-'+window.CPGameplayBuild) return mismatch();
   const request=session ? session.request() : {type:'join',mode,token};
   if (!request) return fail(t('Use your invitation link to join.','Utilisez votre lien d’invitation.'));
+  if (mapId!=='frontenac') request.mapId=mapId;
   // Phase 6 listeners still serve unmarked HTML during a running match.
   if (version) Object.assign(request,{protocol,build:window.CPGameplayBuild});
   if (roomUI && request.type==='create') Object.assign(request,{lobby:true,...roomUI.preferences()});
@@ -879,6 +882,8 @@ function connect() {
         return;
       }
       if (packet.type === 'welcome') {
+        if ((packet.mapId ?? 'frontenac')!==mapId || packet.mode!==mode)
+          return fail(t('The invitation does not match this map or mode.','L’invitation ne correspond pas à cette carte ou à ce mode.'));
         state=me=boardKey=undefined;
         seat = packet.seat;
         slot=packet.slot;
@@ -967,7 +972,7 @@ function connect() {
     release();
     if (!retryAt) retryAt = performance.now()+(sites ? 89000 : 29000);
     if (performance.now() >= retryAt) return fail(t('Connection lost','Connexion perdue'));
-    announce('reconnecting',t('Reconnecting…','Reconnexion…'),seat || 'Frimas');
+    announce('reconnecting',t('Reconnecting…','Reconnexion…'),seat || mapName);
     setTimeout(()=>{ if (ws===socket && connection === 'reconnecting') connect(); },650);
   };
 }
@@ -985,7 +990,7 @@ function pump() {
 }
 
 function frame(now) {
-  // Leave graphics time for Frimas loading in a second tab while the
+  // Leave graphics time for map loading in a second tab while the
   // room is idle or the host is managing an open seat. The simulation
   // Worker and the active player's render loop keep their own clocks.
   const idleRoom=connection==='waiting' || connection==='ended' ||
@@ -1018,7 +1023,10 @@ window.addEventListener('pagehide',()=>{
 const operator=sites ? (id,team)=>roomUI.operator(id,team) : undefined;
 createView(playing,MATCH_ROUND_CONFIG,menuOpen,nickname,operator).then(async result=>{
   view = result;
-  matchMenu=createMatchMenu({t,root,getView:()=>view,role:()=>session?.role,
+  const {mapNames}=window.__CHOKEPOINT_MAP;
+  mapName=t(mapNames.en,mapNames.fr);
+  el('.local-notice small b').textContent=mapName.toUpperCase();
+  matchMenu=createMatchMenu({t,root,mapName,getView:()=>view,role:()=>session?.role,
     controls:showControls,meter,toggleNetwork,resume,leave,
     manage() {returnToMenu=true; session.toggle(true);},
   });

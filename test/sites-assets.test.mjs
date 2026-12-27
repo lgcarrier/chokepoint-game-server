@@ -4,10 +4,11 @@ import {tmpdir} from 'node:os';
 import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {dist} from '../src/game.mjs';
 import {isFrimasAsset} from '../src/frimas-assets.mjs';
 import {prepareSitesAssets} from '../tools/sites-assets.mjs';
 
-test('Sites game fragment contains only the Frimas runtime and starts both paired simulations',async t=>{
+test('Sites game fragment contains only multiplayer scenes and starts both presets on each map',async t=>{
   const scratch=await mkdtemp(join(tmpdir(),'frimas-sites-'));
   t.after(()=>rm(scratch,{recursive:true,force:true}));
   // Make the fragment importable from Node 22, independently of the developer checkout.
@@ -15,7 +16,8 @@ test('Sites game fragment contains only the Frimas runtime and starts both paire
   const dir=join(scratch,'game');
   const output=await prepareSitesAssets(dir);
   await assert.rejects(prepareSitesAssets(dir),{code:'EEXIST'});
-  const original=new URL('../../chokepoint-game/dist/',import.meta.url);
+  const original=pathToFileURL(dist+'/');
+  const ids=['frontenac','gorge','line42','spillway'];
   const expected=(await readdir(original,{recursive:true})).filter(p=>isFrimasAsset('/'+p));
   expected.push('THIRD_PARTY_NOTICES.md','vendor/three/LICENSE','rendering/smaa/LICENSE.txt');
   for (const name of ['frimas','frimas-world','human-combat','human-controllers'])
@@ -29,7 +31,7 @@ test('Sites game fragment contains only the Frimas runtime and starts both paire
     const path=file.slice(dir.length+1);
     assert.doesNotMatch(path,/(^|\/)\.|\.(?:cpmap|bin|log)$|^(?:local|src|public|tools|test|output|node_modules|assets\/ml)\//);
     if (path.startsWith('maps/') && (path.endsWith('/scene.js') || path.endsWith('-scene.js')))
-      assert.equal(path,'maps/official/frontenac/scene.js');
+      assert.ok(ids.some(id=>path==='maps/official/'+id+'/scene.js'),path);
     const data=await readFile(file);
     if (!['registry.json','maps/official/worlds.js'].includes(path))
       assert.ok(data.equals(await readFile(new URL(path,original))),path);
@@ -41,18 +43,20 @@ test('Sites game fragment contains only the Frimas runtime and starts both paire
   assert.equal(output.bytes,bytes);
   assert.match(output.build,/^[0-9a-f]{20}$/);
   const remaining=JSON.parse(await readFile(join(dir,'registry.json'),'utf8'));
-  assert.deepEqual(remaining.map(m=>[m.id,m.variants.map(v=>v.id)]),[['frontenac',['defusal']]]);
+  assert.deepEqual(remaining.map(m=>[m.id,m.variants.map(v=>v.id)]),ids.map(id=>[id,['defusal']]));
   const {worlds}=await import(pathToFileURL(join(dir,'maps/official/worlds.js')));
-  assert.deepEqual(Object.keys(worlds),['frontenac']);
-  assert.deepEqual(worlds.frontenac,(await import(new URL('maps/official/worlds.js',original))).worlds.frontenac);
+  assert.deepEqual(Object.keys(worlds),ids);
+  const full=(await import(new URL('maps/official/worlds.js',original))).worlds;
+  for (const id of ids) assert.deepEqual(worlds[id],full[id]);
   const {createFrimasSimulation}=await import(pathToFileURL(join(dir,'engine/simulation/frimas.js')));
-  for (const humans of [['OPS-0','OPS-1'],['OPS-0','MRC-1']]) {
-    const sim=createFrimasSimulation({humans});
+  for (const mapId of ids) for (const humans of [['OPS-0','OPS-1'],['OPS-0','MRC-1']]) {
+    const sim=createFrimasSimulation({humans,mapId});
+    assert.equal(sim.mapId,mapId);
     for (let tick=0;tick<420;tick++) sim.step();
     assert.equal(sim.tick,420);
     assert.equal(sim.state.phase,'live');
     assert.equal(sim.state.players.length,10);
     assert.deepEqual(sim.state.players.filter(p=>p.human).map(p=>p.id).sort(),[...humans].sort());
   }
-  t.diagnostic('Isolated Frimas game '+output.build+' · '+output.files+' files, '+output.bytes+' bytes');
+  t.diagnostic('Isolated multiplayer game '+output.build+' · '+output.files+' files, '+output.bytes+' bytes');
 });

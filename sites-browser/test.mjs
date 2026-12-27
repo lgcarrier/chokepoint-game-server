@@ -67,6 +67,19 @@ try {
     try {
       await wait(()=>ready,'worker readiness');
       await deny('intruder','guest',{type:'create',mode:'coop'},'forbidden');
+      for (const mapId of ['gorge','line42','spillway']) {
+        const host=open(mapId,'host',{type:'create',mode:'versus',mapId,lobby:true,
+          format:{ops:1,mrc:1,bots:false}});
+        await wait(()=>host.welcome && host.lobby,'custom map host '+mapId);
+        const {room,invites}=host.welcome;
+        const join={type:'join',room,slot:1,invite:invites[0].invite};
+        await deny(mapId+'-wrong','guest',join,'invalidInvite');
+        const guest=open(mapId+'-guest','guest',{...join,mapId});
+        await wait(()=>guest.welcome && guest.state,'custom map guest '+mapId);
+        check(host.welcome.mapId===mapId && guest.welcome.mapId===mapId,'map selection '+mapId);
+        send(mapId,{type:'cancel'});
+        await wait(()=>host.transportClosed && guest.transportClosed,'close '+mapId);
+      }
       const owner=open('a','host',{type:'create',mode:'coop'});
       await wait(()=>owner.welcome && owner.state?.status==='waiting','host admission');
       const {room,invite,token}=owner.welcome;

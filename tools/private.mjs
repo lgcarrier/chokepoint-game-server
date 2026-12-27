@@ -4,8 +4,12 @@ import assert from 'node:assert/strict';
 import {parseArgs} from 'node:util';
 import {chromium} from 'playwright';
 import {startServer} from '../src/server.mjs';
+import {MULTIPLAYER_MAPS} from '../src/game.mjs';
 
-const {values:{mode}}=parseArgs({options:{mode:{type:'string'}}});
+const {values:{mode,map:mapId}}=parseArgs({options:{
+  mode:{type:'string'},map:{type:'string',default:'frontenac'},
+}});
+if (!MULTIPLAYER_MAPS.includes(mapId)) throw Error('Expected --map '+MULTIPLAYER_MAPS.join(', '));
 if (mode && !['coop','versus'].includes(mode)) throw Error('Expected --mode coop or --mode versus');
 const navigation={waitUntil:'domcontentloaded'};
 
@@ -68,6 +72,8 @@ async function play(browser,url,mode) {
     assert.equal(client.seat,role==='host'?'OPS-0':guestSeat);
     assert.equal(welcome.seat,client.seat);
     assert.equal(welcome.mode,mode);
+    assert.equal(welcome.mapId,mapId);
+    assert.equal(await page.evaluate(()=>window.__CHOKEPOINT_MAP.id),mapId);
     if (role==='guest') assert.ok(!welcome.invite,'Guest received a private invitation');
     const clean=new URL(page.url());
     assert.equal(clean.searchParams.get('private'),'play');
@@ -97,6 +103,7 @@ async function play(browser,url,mode) {
   try {
     const host=await open();
     await host.page.goto(url+'/',navigation);
+    await host.page.locator('#map').selectOption(mapId);
     await host.page.locator('label[for='+mode+']').click();
     await host.page.locator('#create-match').click();
     stage='creating the private match';
@@ -108,7 +115,8 @@ async function play(browser,url,mode) {
     assert.ok(await copy.isVisible() && await copy.isEnabled());
     const link=await field.inputValue(), invite=new URL(link);
     assert.ok(invite.origin===url && invite.pathname==='/invite/'+mode+'/'+initial.room);
-    assert.ok(!invite.search && /^#[\w-]{43}$/.test(invite.hash),'Invalid invite fragment');
+    assert.equal(invite.search,mapId==='frontenac' ? '' : '?map='+mapId);
+    assert.ok(/^#[\w-]{43}$/.test(invite.hash),'Invalid invite fragment');
     secrets.add(invite.hash.slice(1));
 
     stage='host refresh while waiting';
@@ -214,7 +222,7 @@ async function play(browser,url,mode) {
         'A secret appeared in a request path, referrer, persistent storage, URL or diagnostic');
     }
     assert.equal(errors,0,'Unexpected browser errors');
-    console.log(mode,'passed host refresh, private join, two shooters, bot takeover, seat recovery, delayed close, page restoration and replay rejection');
+    console.log(mapId,mode,'passed host refresh, private join, two shooters, bot takeover, seat recovery, delayed close, page restoration and replay rejection');
   } catch (error) {
     // Browser navigation exceptions can carry the entire invite, including its fragment.
     const line=error.stack?.match(/private\.mjs:\d+:\d+/)?.[0] || 'browser';

@@ -11,7 +11,7 @@ async function ready() {
   const deadline = performance.now() + 120_000;
   while (!window.__G?.matchQA?.manual || !window.__G.spectator?.active) {
     if (window.__fatal) throw Error(String(window.__fatal));
-    if (performance.now() > deadline) throw Error('Frimas spectator did not start');
+    if (performance.now() > deadline) throw Error('Match spectator did not start');
     await new Promise(requestAnimationFrame);
   }
   const game = window.__G;

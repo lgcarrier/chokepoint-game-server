@@ -2,17 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {dist} from '../src/game.mjs';
+import {dist, MULTIPLAYER_MAPS} from '../src/game.mjs';
 import {isFrimasAsset} from '../src/frimas-assets.mjs';
 
-test('Frimas guest can load the built page and its transitive browser modules',async()=>{
+test('Multiplayer guest can load the built page and its transitive browser modules',async()=>{
   // Catch new boot dependencies in the sibling build without granting them
   // access automatically. The private browser checks cover runtime requests.
   const base='https://frimas.test';
   const page=await readFile(join(dist,'chokepoint.html'),'utf8');
   const paths=new Set([
     '/local/client.js','/local/client.css','/local/private.css',
-    '/maps/official/frontenac/scene.js','/registry.json',
+    ...MULTIPLAYER_MAPS.map(id=>'/maps/official/'+id+'/scene.js'),'/registry.json',
   ]);
   for (const [,url] of page.matchAll(/(?:src|href)="([^"]+)"/g)) {
     if (!url.startsWith('data:')) paths.add(new URL(url,base).pathname);
@@ -29,7 +29,7 @@ test('Frimas guest can load the built page and its transitive browser modules',a
     }
     for (const [,url] of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([./][^'"]+\.js)['"]/g)) {
       // start.js can optionally enter other missions. These branches never
-      // run with the required frontenac/defusal parameters.
+      // run with the required multiplayer parameters.
       if (path==='/engine/start.js' && url.startsWith('../maps/community/')) continue;
       if (path==='/engine/runtime.js' && ['./practice/index.js','./solo.js'].includes(url)) continue;
       paths.add(new URL(url,base+path).pathname);
@@ -37,9 +37,13 @@ test('Frimas guest can load the built page and its transitive browser modules',a
   }
 });
 
-test('Frimas guest can stream equipment, movement, loading art and both audio languages',()=>{
+test('Multiplayer guest can stream equipment, movement, loading art and both audio languages',()=>{
   for (const path of [
     '/chokepoint.html','/assets/launcher/loading/c_squadron.webp','/assets/launcher/loading/free_rifles-c4.webp',
+    '/assets/launcher/loading/gi_7.webp','/assets/launcher/loading/navtac.webp','/assets/launcher/loading/rain.webp',
+    '/assets/launcher/loading/red_cell-c4.webp','/assets/launcher/loading/jackal_crew-c4.webp',
+    ...MULTIPLAYER_MAPS.map(id=>'/assets/launcher/vintage-maps/'+id+'.jpg'),
+    ...['cloister','isotope','nightshift'].map(id=>'/assets/launcher/loading/decks/'+id+'.webp'),
     '/assets/hud/items/killfeed_atlas@2x_hl.png','/assets/vintage/ui/c4-overlay-led.png','/assets/vintage/ui/operator-lineup.png',
     '/assets/vintage/roster/gi_7-rh_45_covert_suppressed.webp','/assets/vintage/roster/mr_whiskers.json',
     '/assets/vintage/locomotion/upper/navtac-stun_grenade.json','/assets/vintage/equipment/red_cell/c4.webp',

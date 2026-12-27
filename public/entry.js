@@ -4,9 +4,10 @@
   const path=/^\/(invite|watch)\/(coop|versus)\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(location.pathname);
   const [,access,mode,room]=path || [];
   const spectator=access==='watch';
+  const mapId=new URLSearchParams(location.search).get('map') ?? 'frontenac';
   function takeInvite() {
     const secret=location.hash.slice(1);
-    history.replaceState(null,'',location.origin+location.pathname);
+    history.replaceState(null,'',location.pathname+location.search);
     return path && location.protocol==='https:' && /^[\w-]{43}$/.test(secret) ? secret : '';
   }
   let invite=takeInvite();
@@ -31,6 +32,8 @@
       language.lang=fr ? 'en' : 'fr-CA';
       byId('toggle').textContent=t('Français','English');
       byId('invitation').textContent=label;
+      byId('map').textContent=({frontenac:'Frimas',gorge:'Gorge',
+        line42:t('Line 42','Ligne 42'),spillway:t('Spillway','Déversoir')})[mapId];
       byId('mission').textContent=t('Bomb defusal','Désamorçage');
       byId('teams').textContent=t('5v5','5 contre 5');
       byId('mode').textContent=!mode ? '' : mode==='coop' ?
@@ -80,7 +83,7 @@
         const response=await fetch('/admit',{
           method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',
           cache:'no-store',referrerPolicy:'same-origin',signal:AbortSignal.timeout(15000),
-          headers:{'Content-Type':'application/json'},body:JSON.stringify(spectator ? {room,mode,invite,spectator:true} : {room,mode,invite}),
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({room,mode,mapId,invite,...(spectator && {spectator:true})}),
         });
         if (response.status===200) {
           const {location:target}=await response.json();

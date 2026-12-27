@@ -2,7 +2,7 @@
 
 **[Play solo](https://chokepoint.aidaredevils.chatgpt.site/)** · **[Play multiplayer](https://chokepoint-multiplayer.aidaredevils.chatgpt.site/)** · [Player manual](https://github.com/lgcarrier/chokepoint-game/blob/main/docs/player-manual.md)
 
-Host a private game of Bomb Defusal on **Frimas** (`frontenac/defusal`) in your browser or on a Node.js server.
+Host a private game of Bomb Defusal on **Frimas**, **Gorge**, **Line 42** or **Spillway** in your browser or on a Node.js server.
 
 | Host | Who can play | How to start |
 |---|---|---|
@@ -27,7 +27,7 @@ npm ci
 npm start
 ```
 
-Open [Private matches](http://127.0.0.1:8769/) in Chrome. Choose **Co-op** or **Versus**, then **Create private match**. The language toggle switches between English and French.
+Open [Private matches](http://127.0.0.1:8769/) in Chrome. Choose a map and **Co-op** or **Versus**, then **Create private match**. Guests and spectators follow the host’s map automatically. The language toggle switches between English and French.
 
 - **Copy link** gives one guest up to five minutes to enter. Anyone with that link can use it once, so treat it as a secret. **New link** revokes the previous link immediately. **Open guest window** opens a second local client. The first freeze begins when both players connect. Waiting rooms expire after ten minutes.
 - **Reconnect** in the same tab. The client automatically retries a dropped socket. Reloading also works while the tab has its session credential. Closing the tab or blocking session storage can prevent recovery. Upon detecting a disconnect, the server gives that actor to a scripted bot and reserves the seat for 30 seconds. An unclean disconnect may take up to two heartbeat intervals (about ten seconds) to detect.
@@ -48,11 +48,11 @@ This is a visibility filter for a private trial. It can suppress offscreen audio
 
 **To watch on a phone**, scan the QR code in the host's spectator section, open the link, then tap **Watch match**. Scanning alone leaves the link available until someone accepts it. Keep the QR code private like the link. The host browser renders it locally for HTTPS invitations. A loopback-only address cannot work from a second device, so it has no code.
 
-On touch screens, use the arrows to switch players. Drag to orbit or look around. Tap the scene to hide or restore the controls, or to close the scoreboard. Select **Both teams** and **Free flight** to move with the **Forward** and **Back** buttons. Mobile viewing requires WebGL 2 and downloads the same Frimas assets as desktop.
+On touch screens, use the arrows to switch players. Drag to orbit or look around. Tap the scene to hide or restore the controls, or to close the scoreboard. Select **Both teams** and **Free flight** to move with the **Forward** and **Back** buttons. Mobile viewing requires WebGL 2 and downloads the same map assets as desktop.
 
 The spectator link expires after five minutes or when the room expires. The viewer can reconnect for 30 seconds after disconnection. **Revoke access** immediately invalidates the pending invitation or disconnects the viewer. Create another link to replace them. Spectators cannot start the simulation, keep a room alive, play a character or manage the match.
 
-For local regression tests the older shared addresses below still accept **Open second client**. These two rooms are independent of all private matches. Each mode uses the same starting seats in private and shared rooms.
+For local regression tests the older shared addresses below still accept **Open second client**. Add `?map=gorge`, `?map=line42` or `?map=spillway` to try another map. Each map and mode has a separate shared room, independent of private matches. Each mode uses the same starting seats in private and shared rooms.
 
 | Address | Starting seats | Scripted team split |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ npm run internet
 ```
 
 1. Wait for the local launcher address in the terminal. A [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) assigns a temporary guest hostname. DNS propagation may take a couple of minutes. Keep this computer awake. Use a different `PORT` if the local server is already running.
-2. Open [the local host launcher](http://127.0.0.1:8769/) on this machine. Check that the hint says **Internet match**. Choose **Co-op** or **Versus**, then **Create private match**.
+2. Open [the local host launcher](http://127.0.0.1:8769/) on this machine. Check that the hint says **Internet match**. Choose a map and **Co-op** or **Versus**, then **Create private match**. Guests and spectators follow the host’s map automatically.
 3. Use **Copy link** and send the complete HTTPS link directly to your friend. The first holder to click **Join match** within five minutes gets guest access. Preview requests alone cannot spend the link. Use **New link** if it was forwarded, stripped of its fragment or lost. This also revokes a pending download. End the match if an unintended guest has already joined.
 4. Your friend opens the link, chooses a language and clicks **Join match**. Allow time for the first load. Local checks saw roughly 84–87 MB of source resources, depending on language and actions. The host's upload speed and tunnel quality affect loading. The game starts when both sockets are ready. Use the same browser profile to reconnect. The 30-second reservation starts on detected disconnect after joining.
 5. Press **I** to replace a guest after the reservation expires or to end the match. To shut down the whole temporary host use Ctrl+C or run `npm run internet:stop` in another terminal in this directory with the same `PORT`. The connector also stops after two hours without a room. A restart creates a new guest hostname and discards all rooms.
@@ -81,7 +81,7 @@ Your computer runs the match simulation. Cloudflare terminates HTTPS and relays 
 
 - Only the second loopback listener is forwarded. Before admission it serves the generic invitation shell, two entry resources and a small, rate-limited `POST /admit`. Requests must use the configured hostname. Admission and WebSocket upgrades require the exact HTTPS Origin.
 - The invitation screen removes the fragment immediately. A click redeems the secret in a same-origin POST, atomically consuming it. The response sets a random [host-only cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie) with `Secure`, `HttpOnly`, `Path=/` and `SameSite=Strict`. The browser gets up to five minutes to load the guest page, bounded by the room's lifetime.
-- Only the canonical Frimas game URL and the resources listed in `src/frimas-assets.mjs` are available to that guest. Shared renderer helpers, both languages and on-demand equipment remain available. Cached resources require authorization before revalidation. The gateway denies the host menu routes, unrelated playable scenes, training files, map packages and arbitrary filesystem paths.
+- Only the canonical game URL for the selected map and the resources listed in `src/frimas-assets.mjs` are available to that guest. Shared renderer helpers, both languages and on-demand equipment remain available. Cached resources require authorization before revalidation. The gateway denies the host menu routes, unrelated playable scenes, training files, map packages and arbitrary filesystem paths.
 - A guest connects to `wss://<guest-host>/socket` with the cookie and sends `{"type":"guest","room":"…","protocol":7,"build":"…"}`. The server selects or resumes the exact role and room bound to the cookie. A viewer uses the same handshake with a separate grant. A profile with a valid grant cannot redeem another invitation until the first grant expires or is revoked. The reconnect token stays in the Node process. The guest can neither create rooms nor use the host's invite and cancel commands. Cancellation, expiry or replacement revokes access. Already downloaded files remain on the guest's device.
 - For a managed proxy, set `CHOKEPOINT_GUEST_ORIGIN` to an exact HTTPS origin without a trailing slash and run `npm start`. Forward that origin's HTTP and WebSocket requests only to `127.0.0.1:8770` (`CHOKEPOINT_GUEST_PORT`) preserving Host and Origin. Keep the host port private. This option is separate from the older trusted proxy mode and does not start a tunnel.
 
@@ -168,6 +168,8 @@ The match server reads the build ID from `dist/engine/start.js` when it starts. 
 
 All clients use the same-origin `/socket` endpoint. Every successful admission returns a welcome with the seat, mode, 60 Hz tick rate and a fresh reconnect credential. An active connection cannot be displaced. A transient `seatBusy` reply lets the browser retry while an old socket is timing out.
 
+Every welcome includes `mapId`. Omitting `mapId` on admission selects Frimas (`frontenac`). On other maps the client sends the same `mapId` (`gorge`, `line42` or `spillway`) on create, join, watch, resume and HTTPS guest admission. Invitations carry the public map ID before the fragment, for example `/invite/coop/<room>?map=gorge#<secret>`. A different map cannot claim the seat.
+
 The table omits the two version fields on opening messages. For limited visibility use `"mode":"versus","fairPlay":true` when creating the room.
 
 | Private message | Result |
@@ -226,6 +228,7 @@ npm run test:phase7
 npm run test:menu
 npm run test:soak
 npm run test:private
+npm run test:private -- --map line42 --mode coop
 npm run test:private:tls
 npm run test:internet
 npm run test:spectate
@@ -280,6 +283,6 @@ The Node.js server caps private rooms at four and simultaneous WebSockets at twe
 
 ## Project credits
 
-The server loads the Frimas simulation from the [Chokepoint](https://github.com/lgcarrier/chokepoint-game) game build. Chokepoint began as an adaptation of [Saltline](https://claude.ai/artifact/BGY1SztrAYcJQHSsnHHGmp), a browser FPS demo by Felix Rieseberg created with Claude Fable 5.2. The [game’s third-party notices](https://github.com/lgcarrier/chokepoint-game/blob/main/THIRD_PARTY_NOTICES.md#saltline) describe the engine, procedural scenery and sound synthesis adapted from the demo.
+The server loads the multiplayer simulation from the [Chokepoint](https://github.com/lgcarrier/chokepoint-game) game build. Chokepoint began as an adaptation of [Saltline](https://claude.ai/artifact/BGY1SztrAYcJQHSsnHHGmp), a browser FPS demo by Felix Rieseberg created with Claude Fable 5.2. The [game’s third-party notices](https://github.com/lgcarrier/chokepoint-game/blob/main/THIRD_PARTY_NOTICES.md#saltline) describe the engine, procedural scenery and sound synthesis adapted from the demo.
 
 The lobby uses [uqr](https://github.com/unjs/uqr) to generate invitation codes. Its MIT notice is included in [the browser module](public/private.js) and [the lobby](public/lobby.html).

@@ -2,14 +2,14 @@ import {mountMatchOptions} from './match-options.js';
 
 // The match clock belongs to the host. This modal controls only this tab,
 // even if its player dies, respawns or is already watching the match.
-export function createMatchMenu({t,root,getView,role,controls,meter,toggleNetwork,resume,manage,leave}) {
+export function createMatchMenu({t,root,mapName,getView,role,controls,meter,toggleNetwork,resume,manage,leave}) {
   const dialog=document.createElement('dialog');
   dialog.id='match-menu';
   dialog.dataset.spectatorWorld='';
   dialog.setAttribute('role','dialog');
   dialog.innerHTML=`
     <section class="m-card match-home">
-      <div class="cz-brand">CHOKEPOINT · FRIMAS</div>
+      <div class="cz-brand"></div>
       <h2 id="match-heading" class="m-h">${t('Match menu','Menu de partie')}</h2>
       <p id="match-live" class="m-line">${t('The match is still running.','La partie continue.')}</p>
       <div class="m-actions col">
@@ -42,6 +42,7 @@ export function createMatchMenu({t,root,getView,role,controls,meter,toggleNetwor
     </section>`;
   document.body.append(dialog);
   const find=selector=>dialog.querySelector(selector);
+  find('.cz-brand').textContent='CHOKEPOINT · '+mapName.toUpperCase();
   const button=action=>find('[data-action="'+action+'"]');
   const home=find('.match-home'), panel=find('.panel'), confirm=find('.cz-exit-dialog');
   const tabs=[...find('.tabs').children];

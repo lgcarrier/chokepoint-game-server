@@ -218,8 +218,14 @@ export function privateMatch({mode,root,notice,t,release,send,onDismiss,sites=fa
   const resetCopy=copyControl(copy,field);
   const watchField=byId('spectator-link');
   const resetWatchCopy=copyControl(byId('copy-spectator'),watchField);
-  const makeLink=(path,secret,number)=>(internet || location.origin)+'/'+path+'/'+mode+'/'+room+
-    (number===undefined?'':'?slot='+number)+'#'+secret;
+  function makeLink(path,secret,number) {
+    const link=new URL('/'+path+'/'+mode+'/'+room,internet || location.origin);
+    const mapId=url.searchParams.get('map');
+    if (mapId && mapId!=='frontenac') link.searchParams.set('map',mapId);
+    if (number!==undefined) link.searchParams.set('slot',number);
+    link.hash=secret;
+    return link.href;
+  }
   const qr=byId('spectator-qr');
   const image=qr.querySelector('canvas');
   function showWatchCode(link) {
@@ -352,7 +358,7 @@ export function privateMatch({mode,root,notice,t,release,send,onDismiss,sites=fa
     status.textContent=reserved ?
       t('Guest reconnecting','Reconnexion de l’invité')+' · '+Math.ceil((peerDeadline-performance.now())/1000)+' s' :
       format && loading ? t('Creating link…','Création du lien…') :
-      loading ? t('Guest loading Frimas…','Chargement de Frimas chez l’invité…') :
+      loading ? t('Guest loading the map…','Chargement de la carte chez l’invité…') :
       linkFailed ? t('Link unavailable. Try again.','Lien indisponible. Réessayez.') :
       copy.disabled ? t('Generate a fresh invitation.','Créez une nouvelle invitation.') :
       (local ? t('This device only','Cet appareil seulement') : t('Single use','Usage unique'))+' · '+

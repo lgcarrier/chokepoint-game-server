@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {pathToFileURL} from 'node:url';
 import {WebSocket,WebSocketServer} from 'ws';
-import {gameBuild,protocol,modes} from './game.mjs';
+import {gameBuild,protocol,modes,MULTIPLAYER_MAPS} from './game.mjs';
 import {guestServer,httpsOrigin} from './guest.mjs';
 import {serve} from './http.mjs';
 import {createRoom} from './room.mjs';
@@ -46,7 +46,9 @@ function connect(socket,rooms,privateRooms,privateOnly,guest) {
     delete packet.protocol;
     delete packet.build;
     if (guest) {
-      if (packet.type!=='guest' || packet.room!==guest.room || Object.keys(packet).length!==2)
+      if (packet.type!=='guest' || packet.room!==guest.room ||
+          (packet.mapId===undefined ? 'frontenac' : packet.mapId)!==guest.mapId ||
+          Object.keys(packet).some(k=>!['type','room','mapId'].includes(k)))
         return reject('invalidJoin',true);
       const result=privateRooms.connectGuest(client,guest);
       if (result.error) return reject(result.error,true);
@@ -62,14 +64,15 @@ function connect(socket,rooms,privateRooms,privateOnly,guest) {
       clearTimeout(timeout);
       return;
     }
-    const {mode,token} = packet;
-    if (packet.type!=='join' || !modes.has(mode) ||
-        Object.keys(packet).some(k=>!['type','mode','token'].includes(k))) return reject('invalidJoin',true);
-    if (token!==undefined && (typeof token!=='string'||!rooms.has(mode))) return reject('invalidToken',true);
-    let room = rooms.get(mode);
+    const {mode,token,mapId='frontenac'} = packet;
+    if (packet.type!=='join' || !modes.has(mode) || !MULTIPLAYER_MAPS.includes(mapId) ||
+        Object.keys(packet).some(k=>!['type','mode','mapId','token'].includes(k))) return reject('invalidJoin',true);
+    const key=mode+'/'+mapId;
+    if (token!==undefined && (typeof token!=='string'||!rooms.has(key))) return reject('invalidToken',true);
+    let room = rooms.get(key);
     if (!room) {
-      room=createRoom(mode);
-      rooms.set(mode,room);
+      room=createRoom(mode,{mapId});
+      rooms.set(key,room);
     }
     const result=room.join(client,token);
     if (result.error) return reject(result.error,true);
@@ -124,8 +127,8 @@ export async function startServer({port=8769,privateOptions,publicOrigin,guestOr
   const clock = setInterval(()=>{
     const now=performance.now();
     privateRooms.advance(now);
-    for (const [mode,room] of rooms) {
-      if (room.expired(now)) rooms.delete(mode);
+    for (const [key,room] of rooms) {
+      if (room.expired(now)) rooms.delete(key);
       else room.advance(now);
     }
   },4);
@@ -157,7 +160,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const server=await startServer({port:Number(process.env.PORT || 8769),publicOrigin:process.env.CHOKEPOINT_PUBLIC_ORIGIN,
     privateOptions:{fairPlay:process.env.CHOKEPOINT_FAIR_PLAY==='1'},
     guestOrigin:process.env.CHOKEPOINT_GUEST_ORIGIN,guestPort:Number(process.env.CHOKEPOINT_GUEST_PORT || 8770)});
-  console.log('Frimas • Private matches    '+server.origin+'/');
+  console.log('Chokepoint • Private matches    '+server.origin+'/');
   if (server.guestUrl) console.log('Forward the invite-only origin to '+server.guestUrl);
   if (server.origin===server.url) console.log('Local test rooms    '+server.url+'/coop    '+server.url+'/versus');
   process.once('SIGINT',server.close);

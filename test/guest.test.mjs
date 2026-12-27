@@ -9,7 +9,7 @@ import {startServer} from '../src/server.mjs';
 
 const origin='https://invite.example.test';
 const host=new URL(origin).host;
-async function setup(t,privateOptions) {
+async function setup(t,privateOptions,mapId) {
   const server=await startServer({port:0,guestOrigin:origin,privateOptions});
   t.after(()=>server.close());
   const endpoint=server.guestUrl;
@@ -48,7 +48,7 @@ async function setup(t,privateOptions) {
     const [error]=await once(socket,'error');
     assert.match(error.message,/403/);
   }
-  const owner=await dial(null,{type:'create',mode:'coop'},true);
+  const owner=await dial(null,{type:'create',mode:'coop',mapId},true);
   const {mode,room,invite}=owner.hello;
   assert.ok(invite);
   return {local:server.url,get,admit,dial,owner,denySocket,ticket:{mode,room,invite},join:{type:'guest',room}};
@@ -60,6 +60,23 @@ function session(result) {
   assert.ok(/^__Host-frimas=[\w-]{43}; Path=\/; Secure; HttpOnly; SameSite=Strict$/.test(header));
   return header.split(';')[0];
 }
+
+test('HTTPS admission binds the selected map to the invitation, page and socket',{timeout:15000},async t=>{
+  const mapId='spillway';
+  const {get,admit,dial,join,ticket}=await setup(t,undefined,mapId);
+  const path='/invite/coop/'+ticket.room;
+  assert.equal((await get(path+'?map=spillway')).status,200);
+  assert.equal((await get(path+'?map=unknown')).status,403);
+  assert.equal((await admit({...ticket,mapId:'gorge'})).status,403);
+  const accepted=await admit({...ticket,mapId});
+  const cookie=session(accepted);
+  const {location}=JSON.parse(accepted.text);
+  assert.equal(new URL(location,origin).searchParams.get('map'),mapId);
+  assert.equal((await get(location,cookie)).status,200);
+  assert.equal((await get(location.replace('spillway','gorge'),cookie)).status,403);
+  assert.equal((await dial(cookie,{...join,mapId:'line42'})).hello.code,'invalidJoin');
+  assert.equal((await dial(cookie,{...join,mapId})).hello.mapId,mapId);
+});
 
 test('guest listener serves only an invitation until an explicit same-origin redemption', {timeout:15000},async t=>{
   const {get,admit,denySocket,ticket}=await setup(t);

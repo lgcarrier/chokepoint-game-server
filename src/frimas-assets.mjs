@@ -1,4 +1,4 @@
-// Exact paths for the authenticated Frimas guest. Adding a file to dist or
+// Exact paths for the authenticated multiplayer guest. Adding a file to dist or
 // public must never make it remotely readable by default. The gateway checks
 // the session, canonical path, query and resolved file before serving it.
 import {existsSync, readFileSync, readdirSync} from 'node:fs';
@@ -32,7 +32,7 @@ scripts('/engine/props',`
 `);
 scripts('/engine/rules','buy config demolition simulation vip');
 scripts('/engine/simulation',`
-  clearance collision defusal equipment flashbang hearing hit-volumes human-movement prediction radio
+  clearance collision defusal equipment flashbang hearing hit-volumes human-movement multiplayer-maps prediction radio
   round-bots round sounds
 `);
 scripts('/engine/sprites','actors atlas c4 carrier controller gear gear-preload gear-renderer network-gear opening-sheets operator operator-picker view-cache visitor');
@@ -40,7 +40,7 @@ allow('/local','client.css client.js connection.js match-menu.js match-options.j
 
 // The standard boot imports mods.js and its shared kit definitions. Several
 // renderer modules reuse art helpers housed under other official maps.
-// Only Frontenac's scene is needed. No map package or community scene is served.
+// Serve just the four supported scenes and their explicit dependencies.
 scripts('/maps/community/v2',`
   alloy alpine-sky arid-weather art canyon-terrain ceramic clay-weather connector desert-terrain
   district-format district dune factory-terrain format freight harbor-apron harbor-format harbor-port kit
@@ -50,6 +50,8 @@ scripts('/maps/community/v2',`
 `);
 
 scripts('/maps/official',`
+  bastion/bastion-layout bayou/bayou-finishes bayou/bayou-materials bayou/bayou-wetlands
+  cloister/cloister-ornaments isotope/isotope-finishes nightshift/nightshift-surfaces whiteout/whiteout-rock
   basilique/basilique-architecture basilique/basilique-landscape nightshift/nightshift-atrium
   nightshift/nightshift-offices nightshift/nightshift-operations nocturne/nocturne-houses
   nocturne/nocturne-interiors nocturne/nocturne-ornaments nocturne/nocturne-surroundings
@@ -60,7 +62,19 @@ scripts('/maps/official/frontenac',`
   frontenac-finishes frontenac-gameplay frontenac-interiors frontenac-landscape frontenac-layout
   frontenac-level frontenac-round-map scene
 `);
+scripts('/maps/official/gorge',`
+  art ceramics crossings environment finishes gameplay landscape layout masonry municipal props
+  river rounds scene village
+`);
+scripts('/maps/official/line42',`
+  art audio concourse finishes gameplay graphics layout platform rounds scene street wayfinding
+`);
+scripts('/maps/official/spillway',`
+  architecture civil daylight environment finish gameplay hoists landscape layout machinery powerhouse-finish
+  powerhouse roadworks rounds scene service-routes station water woodland
+`);
 scripts('/maps/shared',`
+  bastion-sea chasm-environment common sandstone-palms
   basilique-art basilique-atelier basilique-environment basilique-finishes basilique-layout
   basilique-ornaments basilique-winter chasm-art cloister-masonry desert-daylight industrial-materials
   isotope-storm map-weather-effects marquee-exterior masonry-finishes nightshift-art nocturne-art
@@ -76,8 +90,11 @@ allow('/rendering/smaa','area.png search.png shaders.js');
 scripts('/vendor/three','three.core.min three.module.min');
 
 allow('/assets/launcher',`
-  backgrounds/frimas.webp vintage-maps/frontenac.jpg loading/frimas.webp loading/snow.webp
-  loading/c_squadron.webp loading/free_rifles-c4.webp
+  reticle.svg backgrounds/frimas.webp vintage-maps/frontenac.jpg loading/frimas.webp loading/snow.webp
+  vintage-maps/gorge.jpg vintage-maps/line42.jpg vintage-maps/spillway.jpg
+  loading/decks/cloister.webp loading/decks/nightshift.webp loading/decks/isotope.webp loading/rain.webp
+  loading/c_squadron.webp loading/free_rifles-c4.webp loading/gi_7.webp loading/navtac.webp
+  loading/red_cell-c4.webp loading/jackal_crew-c4.webp
 `);
 allow('/assets/hud','symbols.svg');
 allow('/assets/hud/items',`
