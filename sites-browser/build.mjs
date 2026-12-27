@@ -23,6 +23,7 @@ export async function buildBrowserHost() {
           resolveDir:join(dist,'engine','simulation'),
           contents:`
             export {createFrimasSimulation,TICK_RATE,MAX_REWIND_TICKS} from './frimas.js';
+            export {actorCrosshairSpread} from '../combat/firearms.js';
             export const gameBuild=${JSON.stringify(gameBuild)},protocol=${protocol},seed=${seed};
             export const modes=new Map(${JSON.stringify([...modes])});
           `,

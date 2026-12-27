@@ -14,6 +14,54 @@ const browser=await chromium.launch(process.env.CHROME_EXECUTABLE ?
   {executablePath:process.env.CHROME_EXECUTABLE} : {channel:process.env.CHROME_CHANNEL || 'chrome'});
 let server,stage;
 
+// Exercise the real HUD without waiting for two players to exhaust their
+// reserves. Only the browser's incoming magazine is staged, never host state.
+async function ammoChecks(page,mode) {
+  const suppressed=mode==='coop';
+  const weapon=suppressed ? 'rh_45_covert' : 'volk_9x19';
+  const threshold=suppressed ? 2 : 4; // 12 and 20 round magazines.
+  const modeCue=suppressed ? ['Suppressed','Silencieux'] : ['Burst','Rafale'];
+  let sample;
+  await page.routeWebSocket('**/socket',route=>{
+    route.connectToServer().onMessage(data=>{
+      if (!sample) return route.send(data);
+      const packet=JSON.parse(data);
+      if (packet.type!=='state') return route.send(data);
+      const me=packet.players.find(p=>p.movement);
+      if (me?.weapon!==weapon) return route.send(data);
+      const {ammo,reserve,action}=sample;
+      Object.assign(me.ammo[weapon],{ammo,reserve,silenced:suppressed,burst:!suppressed});
+      me.silencerUntil=action==='switch' ? packet.elapsed+1 : 0;
+      me.reload=action==='reload' ? {weapon,remaining:1,duration:2} : null;
+      route.send(JSON.stringify(packet));
+    });
+  });
+  return async ()=>{
+    await page.bringToFront();
+    async function check(ammo,reserve,low,cue,action) {
+      stage=weapon+' '+ammo+'/'+reserve+' '+cue[0];
+      sample={ammo,reserve,action};
+      await page.waitForFunction(({ammo,reserve,low,cue})=>{
+        const hud=document.querySelector('#cp-local .match-ammo');
+        const count=hud.querySelector('.match-ammo-row b'), message=hud.querySelector('.match-ammo-cue');
+        return count.textContent===String(ammo) && hud.querySelector('.match-ammo-row span').textContent==='/ '+reserve &&
+          message.checkVisibility() && message.textContent===window.CPCombatUI.t(...cue) &&
+          hud.classList.contains('low')===low && (getComputedStyle(count).color===getComputedStyle(message).color)===low;
+      },{ammo,reserve,low,cue},{timeout:3000});
+    }
+    await check(threshold+1,30,false,modeCue);
+    await check(threshold,30,true,['R · Reload','R · Recharger']);
+    await check(0,30,true,['R · Reload','R · Recharger']);
+    await check(0,0,true,['Empty','Vide']);
+    await check(threshold,0,true,modeCue);
+    if (suppressed) await check(threshold,30,true,['Switching suppressor','Réglage du silencieux'],'switch');
+    await check(threshold,30,true,['Reloading','Recharge'],'reload');
+    sample=null;
+    await page.locator('#cp-local .match-ammo.low').waitFor({state:'hidden',timeout:3000});
+    console.log(weapon,'ammo warning, empty, reload and mode cues passed');
+  };
+}
+
 async function controls(page,role,seat) {
   stage=role+' focus and pointer capture';
   await page.bringToFront();
@@ -132,6 +180,7 @@ async function play(mode) {
   }
   try {
     stage='host copies the invitation';
+    const checkAmmo=await ammoChecks(mode==='coop' ? host : guest,mode);
     await host.addInitScript(deny=>{
       Object.defineProperty(navigator,'clipboard',{value:{async writeText(value) {
         window.copyMatched=value===document.querySelector('#invite-link').value;
@@ -157,6 +206,7 @@ async function play(mode) {
       await page.screenshot({path:output.pathname+'hud-'+name+'-playing.png'});
       await scoreboard(page,name);
     }
+    await checkAmmo();
     if (values.round) {
       stage='eliminated roster and non-zero stats';
       await host.bringToFront();

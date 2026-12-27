@@ -35,20 +35,23 @@ function overlay(className) {
 
 // Sight motion is predicted for the owning player. Firing and equipment
 // changes always follow the match clock and the server's magazine.
-function createWeaponView(game,rules) {
-  const {scopeLevels,isSniper,requiresAimedScope,suppressorDuration,aimWeight,stepAim,aimFov,aimSensitivity}=rules;
+export function createWeaponView(game,rules) {
+  const {scopeLevels,isSniper,requiresAimedScope,suppressorDuration,aimWeight,stepAim,aimFov,aimSensitivity,
+    sightLookScale,showHipCrosshair,scopeFov,scopeZoomLabel}=rules;
   // The engine reads the saved FOV before admission. Keep the live value
   // through camera switches, round resets and transitions out of a scope.
   const {settings}=game.game.menus;
   const motion={aim:0,lowering:false,silencerProgress:null,shotAge:Infinity};
-  let subject,weapon,linear=0,fov=settings.fov,temporary;
+  let subject,weapon,linear=0,fov=settings.fov,temporary,scopeLevel=0;
   const scope = overlay('cp-scope');
+  const label = document.createElement('span');
+  scope.append(label);
   const canvas = document.querySelector('.spectator-weapon');
 
   function reset() {
     if (subject) delete subject.networkWeapon;
     subject=weapon=temporary=undefined;
-    linear=motion.aim=0;
+    linear=motion.aim=scopeLevel=0;
     fov=settings.fov;
     motion.silencerProgress=null;
   }
@@ -59,7 +62,7 @@ function createWeaponView(game,rules) {
     const scoped=isSniper(id);
     const ads=right && !stab && !scoped;
     input.secondary=right && (stab || scoped) ||
-      modePress && (!requiresAimedScope(id) || (ads && motion.aim>=.95));
+      modePress && !stab && (!requiresAimedScope(id) || (ads && motion.aim>=.95));
     if (typeof me.aiming==='boolean') {
       input.ads=ads;
       return;
@@ -88,10 +91,14 @@ function createWeaponView(game,rules) {
     const until=kit.silencerUntil ?? temporary?.until;
     motion.silencerProgress=duration && until ? clamp(1-(until-now)/duration) : null;
     const held=localAim ?? kit.aiming;
-    const canAim=held && actor.alive && actor.ammo[weapon] && !isSniper(weapon) &&
+    const ready=actor.alive && actor.ammo[weapon] &&
       !actor.reload && !actor.networkEquipment && !(actor.drawUntil>state.elapsed) && motion.silencerProgress==null &&
       state.objective.actor!==actor.id && state.phase!=='roundEnd';
-    const next=stepAim(linear,canAim,dt);
+    // Draw the reticle, choose the FOV and scale input from the same valid
+    // scope. A viewer joining an already aimed rifle sees its raised sights.
+    const requested=actor.scopeLevel || (actor.scoped ? 1 : 0);
+    scopeLevel=ready && scopeLevels[weapon]?.[requested-1] ? requested : 0;
+    const next=scopeLevel && requiresAimedScope(weapon) ? 1 : stepAim(linear,ready && held && !isSniper(weapon),dt);
     motion.lowering=next<linear;
     linear=next;
     motion.aim=aimWeight(linear);
@@ -106,27 +113,30 @@ function createWeaponView(game,rules) {
   // The native observer restores its base camera on each draw. Apply the
   // same eased FOV as solo before projection, with optics taking precedence.
   game.render.addPrePass(()=>{
-    const level=subject && scopeLevels[weapon]?.[subject.scopeLevel-1];
-    const sniper=level && isSniper(weapon);
-    canvas.style.display=sniper ? 'none' : '';
-    scope.hidden=!level;
-    const degrees=level ? 360/Math.PI*Math.atan(.75*Math.tan(level*Math.PI/360)) : fov;
+    const optical=scopeFov(weapon,scopeLevel);
+    const sniper=!!optical && isSniper(weapon);
+    const display=sniper ? 'none' : '';
+    if (canvas.style.display!==display) canvas.style.display=display;
+    if (scope.hidden!==!optical) scope.hidden=!optical;
+    const degrees=optical ?? fov;
     if (game.render.post) game.render.post.ads=motion.aim;
     if (game.camera.fov!==degrees) {
       game.camera.fov=degrees;
       game.camera.updateProjectionMatrix();
     }
-    if (!level) return;
-    scope.dataset.kind=sniper ? 'sniper' : 'rifle';
+    if (!optical) return;
+    const zoom=scopeZoomLabel(settings.fov,degrees);
+    if (label.textContent!==zoom) label.textContent=zoom;
+    const kind=sniper ? 'sniper' : 'rifle';
+    if (scope.dataset.kind!==kind) scope.dataset.kind=kind;
     scope.toggleAttribute('data-moretti_twin_40-apex_338',weapon==='apex_338');
     scope.toggleAttribute('data-painted-sniper',sniper && weapon!=='apex_338');
   });
   return {reset,intent,update,
-    get aimed(){ return motion.aim>.65; },
+    get showCrosshair(){ return showHipCrosshair(motion.aim,scopeLevel); },
     get switching(){ return motion.silencerProgress!=null; },
     get sensitivity(){
-      const level=subject && scopeLevels[weapon]?.[subject.scopeLevel-1];
-      return level ? level/90*1.2 : lerp(1,aimSensitivity,motion.aim);
+      return sightLookScale(weapon,scopeLevel,lerp(1,aimSensitivity,motion.aim));
     },
   };
 }
@@ -317,7 +327,7 @@ export function createRemoteMotion(tuckHeight) {
 // Removing a row alone would leave a live, visible operator at its spawn.
 function hideActor(actor) {
   Object.assign(actor,{human:false,networkHuman:false,alive:false,position:null,
-    observation:undefined,weapon:null,ammo:{},networkShot:undefined,networkEquipment:null});
+    observation:undefined,weapon:null,ammo:{},crosshairSpread:undefined,networkShot:undefined,networkEquipment:null});
 }
 
 export function createSnapshotRoster(state,remote,nickname,operator) {
@@ -360,6 +370,8 @@ export function createSnapshotRoster(state,remote,nickname,operator) {
       if (fresh || actor.weapon!==player.weapon) actor.networkShot=undefined;
       const ammo = player.ammo ?? player.observation?.ammo ?? {[player.weapon]:{ammo:player.magazine ?? 0,reserve:0,silenced:!!player.silenced}};
       Object.assign(actor,player,{human:false,networkHuman:player.human,ammo,
+        scopeLevel:player.scopeLevel,
+        crosshairSpread:player.crosshairSpread ?? player.observation?.crosshairSpread,
         observation:player.observation,pitch:player.pitch ?? 0});
       // Uniforms travel in the lobby, independent of the gameplay snapshots.
       if (operator) actor.skin=operator(player.id,player.team);
@@ -470,14 +482,14 @@ export async function createView(playing,config,menuOpen,nickname,operator) {
     const seconds = Math.max(.001, Math.min(.05, dt || 1/60));
     const fpv=game.spectator.mode==='fpv' ? game.spectator.target : null;
     const now=state.elapsed+progress*interval;
-    weaponView.update(fpv,state,dt,now,fpv===local ? aimHeld : undefined);
+    const focused=current.status==='playing' && fpv && state.phase!=='roundEnd' && !menuOpen();
+    weaponView.update(focused ? fpv : null,state,dt,now,fpv===local ? aimHeld : undefined);
     game.render.suspendAdaptation=current.status!=='playing' || !!menuOpen();
     game.matchQA.step(seconds);
     game.matchRounds.radio.update(seconds);
     effects.render(state.elapsed,fpv?.observation ?? fpv);
     radar.update(seconds);
-    const focused=current.status==='playing' && fpv && state.phase!=='roundEnd' && !menuOpen();
-    feedback.update(match,focused ? fpv : null,!weaponView.aimed && !fpv?.scopeLevel);
+    feedback.update(match,focused ? fpv : null,weaponView.showCrosshair);
   }
 
   return {apply,render,radar,observer,weaponView,menus:game.game.menus,

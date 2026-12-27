@@ -6,6 +6,8 @@ import {roundConfig} from '/engine/simulation/round.js';
 import {createBuyMenu} from '/engine/buy-menu.js';
 import {createMouseLook} from '/engine/mouse-look.js';
 import {createMatchMenu} from './match-menu.js';
+import {CP_WEAPON_DATA} from '/engine/combat/arsenal.js';
+import {lowAmmoLimit} from '/engine/combat/firearms.js';
 import {createSlotPicker, prefs} from '/engine/combat/slots.js';
 import {createNetworkRadio} from '/engine/radio-ui.js';
 import { privateMatch } from './private.js';
@@ -469,6 +471,7 @@ function showHUD() {
 }
 function showEquipment(objective) {
   const mag = me.ammo?.[me.weapon];
+  const gun = CP_WEAPON_DATA.guns[me.weapon];
   const held = grenades.includes(me.weapon) ? me.weapon : null;
   write(el('.match-vital b'),Math.max(0,Math.ceil(me.health)));
   el('.match-vital').classList.toggle('critical',me.health < 30);
@@ -476,16 +479,27 @@ function showEquipment(objective) {
   write(el('.match-kit'),objective.carrier === seat ? 'C4' : me.hasDefusalKit ? t('Kit','Trousse') : '');
   money.hidden=buyMenu.open || !(me.canBuy || !board.hidden);
   write(money,'$'+Math.floor(me.money)+(me.canBuy ? t(' · B Buy',' · B Acheter') : ''));
-  const reload = me.reload && t('Reloading','Recharge');
-  const cue=held ? (me.movement?.heldGrenade ? t('Release to throw','Relâcher pour lancer') :
-    t('Hold fire to prime','Maintenir le tir pour dégoupiller')) :
-    me.weapon==='c4' ? t('Hold E or fire to plant','Maintenir E ou le tir pour poser') : '';
-  write(el('.match-ammo-cue'),cue || (view.weaponView.switching ?
-    t('Switching suppressor','Réglage du silencieux') : reload || (mag?.burst ? t('Burst','Rafale') : '')));
+  const low=!!gun && mag?.ammo<=lowAmmoLimit(gun.magSize);
+  el('.match-ammo').classList.toggle('low',low);
+  let cue='';
+  if (held) cue=me.movement?.heldGrenade ? t('Release to throw','Relâcher pour lancer') :
+    t('Hold fire to prime','Maintenir le tir pour dégoupiller');
+  else if (me.weapon==='c4') cue=t('Hold E or fire to plant','Maintenir E ou le tir pour poser');
+  else if (gun && mag) {
+    // HUD updates run on receipt, before this snapshot's first rendered frame.
+    const switching=me.silencerUntil==null ? view.weaponView.switching : me.silencerUntil>state.elapsed;
+    if (me.reload) cue=t('Reloading','Recharge');
+    else if (switching) cue=t('Switching suppressor','Réglage du silencieux');
+    else if (low && mag.reserve>0) cue=t('R · Reload','R · Recharger');
+    else if (!mag.ammo) cue=t('Empty','Vide');
+    else if (mag.burst) cue=t('Burst','Rafale');
+    else if (mag.silenced) cue=t('Suppressed','Silencieux');
+  }
+  write(el('.match-ammo-cue'),cue);
   putIcon(el('.cp-held i'),me.weapon,'stats',{suppressed:mag?.silenced});
   write(el('.match-weapon-name'),itemName(me.weapon,true));
-  write(el('.match-ammo-row b'),held ? me.grenades[held] : mag?.ammo ?? '');
-  write(el('.match-ammo-row span'),!held && mag ? '/ '+mag.reserve : '');
+  write(el('.match-ammo-row b'),held ? me.grenades[held] : gun ? mag?.ammo ?? '' : '');
+  write(el('.match-ammo-row span'),gun && mag ? '/ '+mag.reserve : '');
   el('.cp-match-prompt').hidden = objective.actor !== seat || !objective.required;
   if (objective.actor === seat && objective.required) {
     write(el('.cp-match-prompt span'),objective.action === 'plant' ? t('Planting','Pose') : t('Defusing','Désamorçage'));
@@ -984,8 +998,9 @@ function frame(now) {
   lastFrame = now;
   if (state && !document.hidden) {
     if (active()) {
-      turn((keys.has('ArrowRight')-keys.has('ArrowLeft'))*2.4*dt,
-        (keys.has('ArrowDown')-keys.has('ArrowUp'))*1.2*dt);
+      const scale=dt*view.weaponView.sensitivity;
+      turn((keys.has('ArrowRight')-keys.has('ArrowLeft'))*2.4*scale,
+        (keys.has('ArrowDown')-keys.has('ArrowUp'))*1.2*scale);
     }
     pump();
     updateNetwork(now);

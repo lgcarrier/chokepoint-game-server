@@ -1,10 +1,15 @@
 import {restrictView} from './fair-play.mjs';
+import {actorCrosshairSpread} from './game.mjs';
 
 // Trusted matches use the complete presentation roster. Fair play filters per seat.
 // Never serialize the privileged game object, brains or per-player statistics.
-function loadout(p) {
+function loadout(p,elapsed) {
   const {health,armor,helmet,hasDefusalKit,inventory,ammo,money,grenades,blindedUntil} = p;
+  // Only the owner and admitted observers receive the angular preview.
+  // Per-weapon accuracy and shot counters stay on the host.
+  const crosshairSpread=actorCrosshairSpread(p,elapsed);
   return {health,armor,helmet,hasDefusalKit,inventory,ammo,money,grenades,blindedUntil,
+    ...(Number.isFinite(crosshairSpread) && {crosshairSpread}),
     aiming:p.aiming,silencerUntil:p.silencerUntil};
 }
 
@@ -15,11 +20,11 @@ function player(game,p,self,observedTeam,ownTeam) {
     weapon,kills,deaths,points,drawUntil,reload,muzzleUntil,cooldown,punch,scoped,scopeLevel,
     presentationEyeHeight:game.eyeHeight(id),magazine:p.ammo[weapon]?.ammo};
   if (p.ammo[weapon]?.silenced) pose.silenced=true;
-  if (id===self) return {...pose,movement:game.movementState(id),...loadout(p),
+  if (id===self) return {...pose,movement:game.movementState(id),...loadout(p,game.state.elapsed),
     canBuy:game.canBuy?.(p.id),...game.refunds?.(p.id),cpBlindRemaining:p.cpBlindRemaining};
   if (team===ownTeam) pose.economy=game.economy?.(id);
   // Only a separately admitted, read-only viewer has an explicit null seat.
-  if (self===null || (observedTeam && team===observedTeam)) pose.observation=loadout(p);
+  if (self===null || (observedTeam && team===observedTeam)) pose.observation=loadout(p,game.state.elapsed);
   return pose;
 }
 

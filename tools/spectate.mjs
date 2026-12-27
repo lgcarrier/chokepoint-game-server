@@ -24,7 +24,7 @@ async function open(locale) {
 
 async function player(locale) {
   const page=await open(locale);
-  const dead=new Set();
+  const dead=new Set(),scope={};
   await page.routeWebSocket('**/socket',route=>{
     route.connectToServer().onMessage(data=>{
       if (!dead.size) return route.send(data);
@@ -34,10 +34,18 @@ async function player(locale) {
         p.alive=false;
         if ('health' in p) p.health=0;
       }
+      const scoped=packet.players.find(p=>p.id===scope.id);
+      if (scoped) {
+        const weapon=scope.level ? 'apex_338' : 'bauer_a77';
+        Object.assign(scoped,{weapon,scoped:!!scope.level,scopeLevel:scope.level,reload:null,drawUntil:0});
+        const kit=scoped.observation ?? scoped;
+        kit.aiming=!scope.level;
+        kit.ammo={[weapon]:{ammo:10,reserve:20}};
+      }
       route.send(JSON.stringify(packet));
     });
   });
-  return {page,dead};
+  return {page,dead,scope};
 }
 
 async function capture(page,label) {
@@ -60,7 +68,7 @@ async function checkCard(page,full) {
   },full);
 }
 
-async function exercise({page,dead}) {
+async function exercise({page,dead,scope}) {
   const dock=page.locator('#cp-local .local-spectator');
   const camera=dock.locator('[data-spec=mode]'), target=dock.locator('[data-spec=target]');
   const board=page.locator('#cp-local .cp-match-scoreboard'), clock=page.locator('#cp-local .cp-match-score');
@@ -113,8 +121,29 @@ async function exercise({page,dead}) {
       Math.hypot(window.__G.camera.position.x-target.position.x,window.__G.camera.position.z-target.position.z)<.01;
   });
   if (role==='guest') await capture(page,'guest-fpv');
+  // Start with the dot in the open rifle optic, then switch to a sniper.
+  scope.id=first;
+  scope.level=0;
+  await page.waitForFunction(()=>{
+    const dot=document.querySelector('#cp-local .cp-aim-dot');
+    const rect=dot.getBoundingClientRect();
+    return dot.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+      Math.abs(rect.left+rect.width/2-innerWidth/2)<1 && Math.abs(rect.top+rect.height/2-innerHeight/2)<1 &&
+      !document.querySelector('#cp-local .h-cross .c-dot').checkVisibility({visibilityProperty:true});
+  });
+  // The two observers see different optical steps on the same 74° base FOV.
+  scope.level=role==='host' ? 1 : 2;
+  await page.waitForFunction(zoom=>{
+    const label=document.querySelector('.cp-scope:not([hidden]) > span');
+    return label?.textContent===zoom && label.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+      document.querySelector('#cp-local .cp-aim-dot').hidden &&
+      !document.querySelector('.spectator-weapon').checkVisibility() &&
+      !document.querySelector('#cp-local .h-cross .c-dot').checkVisibility({visibilityProperty:true});
+  },scope.level===1 ? '2.76×' : '11.48×');
   await page.keyboard.press('v');
   await follow(first);
+  await page.waitForFunction(()=>!document.querySelector('.cp-scope:not([hidden])'));
+  scope.id=null;
 
   const pose=await page.evaluate(()=>window.__spectator.state().pose);
   await page.mouse.move(640,360);
