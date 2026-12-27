@@ -24,7 +24,7 @@ allow('/engine',`
 `);
 scripts('/engine/audio','banks emitters packs scene sound');
 scripts('/engine/bots','combat decisions defusal escort navigation policy rescue tactics');
-scripts('/engine/combat','arsenal equipment firearms flashbang inventory slots');
+scripts('/engine/combat','arsenal equipment firearms flashbang inventory knife slots timing');
 scripts('/engine/practice','format');
 scripts('/engine/props',`
   build catalog interior-catalog interior-dispatch interior-model-kit interior-modern
@@ -35,7 +35,7 @@ scripts('/engine/simulation',`
   clearance collision defusal equipment flashbang hearing hit-volumes human-movement prediction radio
   round-bots round sounds
 `);
-scripts('/engine/sprites','actors atlas c4 carrier controller gear gear-preload network-gear opening-sheets operator operator-picker view-cache visitor');
+scripts('/engine/sprites','actors atlas c4 carrier controller gear gear-preload gear-renderer network-gear opening-sheets operator operator-picker view-cache visitor');
 allow('/local','client.css client.js connection.js match-menu.js match-options.js private.css private.js reconciliation.js view.js observer.js');
 
 // The standard boot imports mods.js and its shared kit definitions. Several
