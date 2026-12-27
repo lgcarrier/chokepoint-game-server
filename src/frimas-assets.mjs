@@ -32,7 +32,7 @@ scripts('/engine/props',`
 `);
 scripts('/engine/rules','buy config demolition simulation vip');
 scripts('/engine/simulation',`
-  clearance collision defusal equipment flashbang hearing hit-volumes human-movement multiplayer-maps prediction radio
+  clearance collision defusal equipment flashbang hearing hit-volumes hostage-frames human-movement multiplayer-maps prediction radio
   round-bots round sounds
 `);
 scripts('/engine/sprites','actors atlas c4 carrier controller gear gear-preload gear-renderer network-gear opening-sheets operator operator-picker view-cache visitor');
