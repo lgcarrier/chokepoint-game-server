@@ -19,9 +19,14 @@ test('Frimas guest can load the built page and its transitive browser modules',a
   }
   for (const path of paths) {
     assert.ok(isFrimasAsset(path),path);
-    if (!path.endsWith('.js')) continue;
+    if (!path.endsWith('.js') && !path.endsWith('.css')) continue;
     const file=path.startsWith('/local/') ? new URL('../public/'+path.slice(7),import.meta.url) : join(dist,path);
     const source=await readFile(file,'utf8');
+    if (path.endsWith('.css')) {
+      for (const [,url] of source.matchAll(/@import\s+(?:url\(\s*)?['"]([^'"]+\.css)['"]/g))
+        paths.add(new URL(url,base+path).pathname);
+      continue;
+    }
     for (const [,url] of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([./][^'"]+\.js)['"]/g)) {
       // start.js can optionally enter other missions. These branches never
       // run with the required frontenac/defusal parameters.
