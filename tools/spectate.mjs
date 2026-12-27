@@ -24,10 +24,10 @@ async function open(locale) {
 
 async function player(locale) {
   const page=await open(locale);
-  const dead=new Set(),scope={};
+  const dead=new Set(),scope={},gear={};
   await page.routeWebSocket('**/socket',route=>{
     route.connectToServer().onMessage(data=>{
-      if (!dead.size) return route.send(data);
+      if (!dead.size && !gear.id) return route.send(data);
       const packet=JSON.parse(data);
       if (packet.type!=='state') return route.send(data);
       for (const p of packet.players) if (dead.has(p.id)) {
@@ -42,10 +42,21 @@ async function player(locale) {
         kit.aiming=!scope.level;
         kit.ammo={[weapon]:{ammo:10,reserve:20}};
       }
+      const equipped=packet.players.find(p=>p.id===gear.id);
+      if (equipped) {
+        Object.assign(equipped,{weapon:gear.weapon,scoped:false,scopeLevel:0,reload:null,drawUntil:0});
+        // The server still considers this client alive. Supply the same
+        // restricted loadout a real eliminated teammate would receive.
+        const kit=equipped.movement ? equipped : (equipped.observation ??= {health:100,armor:0,money:0});
+        kit.aiming=false;
+        kit.ammo={volk_9x19:{ammo:20,reserve:40}};
+        if (gear.held) kit.heldGrenade=gear.held;
+        if (gear.action) Object.assign(packet.objective,{actor:gear.id,action:gear.action,progress:1,required:5});
+      }
       route.send(JSON.stringify(packet));
     });
   });
-  return {page,dead,scope};
+  return {page,dead,scope,gear};
 }
 
 async function capture(page,label) {
@@ -68,7 +79,48 @@ async function checkCard(page,full) {
   },full);
 }
 
-async function exercise({page,dead,scope}) {
+// Stage only the incoming held item. Check actual painted markers in the
+// owner's view and the teammate camera, including a bot priming from a gun.
+async function checkReticles(page,gear,id,observing) {
+  for (const [weapon,kind,action,held] of [
+    ['combat_knife','dot'],['frag_grenade','grenade'],['stun_grenade','grenade'],
+    ['smoke_grenade','grenade'],['c4','none'],['c4','none','plant'],
+    ['volk_9x19','none','defuse'],['volk_9x19','grenade',null,'smoke_grenade'],
+    ['volk_9x19','dynamic'],
+  ]) {
+    if (held && !observing) continue;
+    Object.assign(gear,{id,weapon,kind,action,held});
+    await page.waitForFunction(({id,weapon,kind,action,held})=>{
+      const {state,seat}=window.__localMatch;
+      const actor=window.__G.spectator.target, root=document.querySelector('#cp-local');
+      const cross=root.querySelector('.h-cross');
+      const visible=el=>el.checkVisibility({opacityProperty:true,visibilityProperty:true});
+      if (actor?.id!==id || actor.weapon!==weapon || actor.primedGrenade?.type!==held ||
+          (action && (state.objective.actor!==id || state.objective.action!==action)) ||
+          cross.dataset.reticle!==kind || visible(root.querySelector('.cp-aim-dot'))) return false;
+      if (id===seat && action && !visible(root.querySelector('.cp-match-prompt progress'))) return false;
+      if (id===seat && weapon==='c4' && !root.querySelector('.match-ammo-cue').textContent) return false;
+      const dot=cross.querySelector('.c-dot');
+      const bars=['t','b','l','r'].map(side=>cross.querySelector('.c-'+side));
+      if (kind==='none') return !visible(dot) && !bars.some(visible);
+      if (kind==='dynamic') return visible(dot) && bars.every(visible);
+      const x=innerWidth/2,y=innerHeight/2;
+      if (kind==='dot') {
+        const rect=dot.getBoundingClientRect();
+        return visible(dot) && !bars.some(visible) && rect.width===2 && rect.height===2 &&
+          Math.abs(rect.left+1-x)<1 && Math.abs(rect.top+1-y)<1;
+      }
+      if (visible(dot) || !bars.every(visible)) return false;
+      const [t,b,l,r]=bars.map(part=>part.getBoundingClientRect());
+      return [t,b].every(rect=>rect.width===2 && rect.height===5) &&
+        [l,r].every(rect=>rect.width===5 && rect.height===2) &&
+        [y-t.bottom,b.top-y,x-l.right,r.left-x].every(gap=>Math.abs(gap-6)<.5);
+    },{...gear});
+  }
+  gear.id=null;
+}
+
+async function exercise({page,dead,scope,gear}) {
   const dock=page.locator('#cp-local .local-spectator');
   const camera=dock.locator('[data-spec=mode]'), target=dock.locator('[data-spec=target]');
   const board=page.locator('#cp-local .cp-match-scoreboard'), clock=page.locator('#cp-local .cp-match-score');
@@ -86,6 +138,7 @@ async function exercise({page,dead,scope}) {
   }
   assert.equal(allies.length,4);
   await follow(seat,'fpv');
+  await checkReticles(page,gear,seat,false);
   // A death and an actor reset must not dismiss an active confirmation.
   const menu=page.locator('#match-menu[open]');
   const confirm=menu.locator('[data-action=confirm]');
@@ -121,6 +174,7 @@ async function exercise({page,dead,scope}) {
       Math.hypot(window.__G.camera.position.x-target.position.x,window.__G.camera.position.z-target.position.z)<.01;
   });
   if (role==='guest') await capture(page,'guest-fpv');
+  await checkReticles(page,gear,first,true);
   // Start with the dot in the open rifle optic, then switch to a sniper.
   scope.id=first;
   scope.level=0;

@@ -48,6 +48,28 @@ test('A KZ spray and its recovery reach only the owner and permitted observers',
   assert.ok(!('crosshairSpread' in row(packet(shooter))));
 });
 
+test('Observers see a bot priming a grenade without receiving its target or timer',()=>{
+  const ally='OPS-0', bot='OPS-1', enemy='MRC-0';
+  const game=createFrimasSimulation({seed:18,humans:[ally,enemy],teamSizes:{OPS:2,MRC:1}});
+  const actor=id=>game.state.players.find(p=>p.id===id);
+  const read=(seat,fairPlay=false)=>{
+    const packet=snapshot(game,'playing',seat,1,{events:[],equipment:[]},fairPlay);
+    const wire=JSON.parse(JSON.stringify(packStates([[1,'viewer',packet]])));
+    return unpackStates(wire)[0][2].players.find(p=>p.id===bot);
+  };
+  actor(bot).primedGrenade={type:'smoke_grenade',position:{x:9,y:3,z:7},remaining:.56};
+  assert.equal(read(ally).observation,undefined);
+  actor(ally).alive=actor(enemy).alive=false;
+  assert.equal(read(enemy).observation,undefined);
+  for (const p of [read(ally,true),read(null)]) {
+    assert.equal(p.observation.heldGrenade,'smoke_grenade');
+    assert.ok(!('heldGrenade' in p || 'primedGrenade' in p || 'primedGrenade' in p.observation));
+    assert.equal(p.weapon,actor(bot).weapon);
+  }
+  actor(bot).primedGrenade=null;
+  assert.ok(!('heldGrenade' in read(null).observation));
+});
+
 test('A reused observer pose drops stale previews as equipment or permissions change',()=>{
   const actor={id:'OPS-1'};
   const state={players:[actor]};
@@ -55,13 +77,18 @@ test('A reused observer pose drops stale previews as equipment or permissions ch
   let tick=0;
   const update=fields=>sync({tick:++tick,players:[{id:actor.id,team:'OPS',weapon:'kz_47',alive:true,
     position:{x:0,y:0,z:0},...fields}]},null,tick*16,true);
-  update({observation:{crosshairSpread:.031}});
+  update({observation:{crosshairSpread:.031,heldGrenade:'smoke_grenade'}});
+  assert.deepEqual(actor.primedGrenade,{type:'smoke_grenade'});
   close(actor.crosshairSpread,.031);
   update({weapon:'combat_knife'});
+  assert.equal(actor.primedGrenade,null);
   assert.equal(actor.crosshairSpread,undefined);
   update({crosshairSpread:0});
   assert.equal(actor.crosshairSpread,0);
+  update({movement:{heldGrenade:'stun_grenade'}});
+  assert.deepEqual(actor.primedGrenade,{type:'stun_grenade'});
   update({hidden:true});
+  assert.equal(actor.primedGrenade,null);
   assert.equal(actor.crosshairSpread,undefined);
 });
 
@@ -138,7 +165,8 @@ test('A sniper view clears zoom on reload, draw, equipment and camera changes',t
   draw();
   assert.equal(scope.child.writes,1);
   close(view.sensitivity,10/90*1.2);
-  for (const [key,value] of [['reload',{}],['drawUntil',4],['networkEquipment',{item:'frag_grenade'}]]) {
+  for (const [key,value] of [['reload',{}],['drawUntil',4],['networkEquipment',{item:'frag_grenade'}],
+      ['primedGrenade',{type:'smoke_grenade'}]]) {
     actor[key]=value;
     render(false);
     assert.ok(scope.hidden && view.showCrosshair);

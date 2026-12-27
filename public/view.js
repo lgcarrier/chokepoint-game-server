@@ -92,7 +92,8 @@ export function createWeaponView(game,rules) {
     motion.silencerProgress=duration && until ? clamp(1-(until-now)/duration) : null;
     const held=localAim ?? kit.aiming;
     const ready=actor.alive && actor.ammo[weapon] &&
-      !actor.reload && !actor.networkEquipment && !(actor.drawUntil>state.elapsed) && motion.silencerProgress==null &&
+      !actor.reload && !actor.networkEquipment && !actor.primedGrenade &&
+      !(actor.drawUntil>state.elapsed) && motion.silencerProgress==null &&
       state.objective.actor!==actor.id && state.phase!=='roundEnd';
     // Draw the reticle, choose the FOV and scale input from the same valid
     // scope. A viewer joining an already aimed rifle sees its raised sights.
@@ -327,7 +328,7 @@ export function createRemoteMotion(tuckHeight) {
 // Removing a row alone would leave a live, visible operator at its spawn.
 function hideActor(actor) {
   Object.assign(actor,{human:false,networkHuman:false,alive:false,position:null,
-    observation:undefined,weapon:null,ammo:{},crosshairSpread:undefined,networkShot:undefined,networkEquipment:null});
+    observation:undefined,weapon:null,ammo:{},crosshairSpread:undefined,networkShot:undefined,networkEquipment:null,primedGrenade:null});
 }
 
 export function createSnapshotRoster(state,remote,nickname,operator) {
@@ -369,7 +370,9 @@ export function createSnapshotRoster(state,remote,nickname,operator) {
       // All FPV and world actors here must follow the spectator path.
       if (fresh || actor.weapon!==player.weapon) actor.networkShot=undefined;
       const ammo = player.ammo ?? player.observation?.ammo ?? {[player.weapon]:{ammo:player.magazine ?? 0,reserve:0,silenced:!!player.silenced}};
+      const held=player.movement?.heldGrenade ?? player.observation?.heldGrenade;
       Object.assign(actor,player,{human:false,networkHuman:player.human,ammo,
+        primedGrenade:held ? {type:held} : null,
         scopeLevel:player.scopeLevel,
         crosshairSpread:player.crosshairSpread ?? player.observation?.crosshairSpread,
         observation:player.observation,pitch:player.pitch ?? 0});

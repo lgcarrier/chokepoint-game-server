@@ -24,7 +24,12 @@ function player(game,p,self,observedTeam,ownTeam) {
     canBuy:game.canBuy?.(p.id),...game.refunds?.(p.id),cpBlindRemaining:p.cpBlindRemaining};
   if (team===ownTeam) pose.economy=game.economy?.(id);
   // Only a separately admitted, read-only viewer has an explicit null seat.
-  if (self===null || (observedTeam && team===observedTeam)) pose.observation=loadout(p,game.state.elapsed);
+  if (self===null || (observedTeam && team===observedTeam)) {
+    pose.observation=loadout(p,game.state.elapsed);
+    // A bot keeps its gun selected while priming. Share only the item,
+    // never the planned target or the bot's decision timer.
+    if (p.primedGrenade) pose.observation.heldGrenade=p.primedGrenade.type;
+  }
   return pose;
 }
 
