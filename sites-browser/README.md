@@ -1,6 +1,6 @@
 # Chokepoint browser host
 
-The private multiplayer Site uses this mode for games between friends. The host runs the official Bomb Defusal simulation for Frimas, Gorge, Line 42 or Spillway and the server's private room logic inside a dedicated Web Worker. Each match has its own worker. The host can inspect or change its local execution, including any hidden game state. Use the separate Node service for a match that must survive a host tab closing, device sleep or browser throttling.
+The private multiplayer Site uses this mode for games between friends. The host runs the official Bomb Defusal simulation and the server's private room logic inside a dedicated Web Worker. Players can choose Frimas, Gorge, Line 42, Spillway, Ruelle, Ferry, Béton or Sugar Shack. Each match has its own worker. The host can inspect or change its local execution, including any hidden game state. Use the separate Node service for a match that must survive a host tab closing, device sleep or browser throttling.
 
 ## Co-op and versus presets
 

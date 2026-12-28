@@ -2,7 +2,7 @@
 
 **[Play solo](https://chokepoint.aidaredevils.chatgpt.site/)** · **[Play multiplayer](https://chokepoint-multiplayer.aidaredevils.chatgpt.site/)** · [Player manual](https://github.com/lgcarrier/chokepoint-game/blob/main/docs/player-manual.md)
 
-Host a private game of Bomb Defusal on **Frimas**, **Gorge**, **Line 42** or **Spillway** in your browser or on a Node.js server.
+Host a private game of Bomb Defusal in your browser or on a Node.js server. Choose **Frimas**, **Gorge**, **Line 42**, **Spillway**, **Ruelle**, **Ferry**, **Béton** or **Sugar Shack**.
 
 | Host | Who can play | How to start |
 |---|---|---|
@@ -52,7 +52,7 @@ On touch screens, use the arrows to switch players. Drag to orbit or look around
 
 The spectator link expires after five minutes or when the room expires. The viewer can reconnect for 30 seconds after disconnection. **Revoke access** immediately invalidates the pending invitation or disconnects the viewer. Create another link to replace them. Spectators cannot start the simulation, keep a room alive, play a character or manage the match.
 
-For local regression tests the older shared addresses below still accept **Open second client**. Add `?map=gorge`, `?map=line42` or `?map=spillway` to try another map. Each map and mode has a separate shared room, independent of private matches. Each mode uses the same starting seats in private and shared rooms.
+For local regression tests the older shared addresses below still accept **Open second client**. Add a map ID to the URL, for example [Versus on Sugar Shack](http://127.0.0.1:8769/versus?map=sugar-shack). Each map and mode has a separate shared room, independent of private matches. Each mode uses the same starting seats in private and shared rooms.
 
 | Address | Starting seats | Scripted team split |
 | --- | --- | --- |
@@ -168,7 +168,7 @@ The match server reads the build ID from `dist/engine/start.js` when it starts. 
 
 All clients use the same-origin `/socket` endpoint. Every successful admission returns a welcome with the seat, mode, 60 Hz tick rate and a fresh reconnect credential. An active connection cannot be displaced. A transient `seatBusy` reply lets the browser retry while an old socket is timing out.
 
-Every welcome includes `mapId`. Omitting `mapId` on admission selects Frimas (`frontenac`). On other maps the client sends the same `mapId` (`gorge`, `line42` or `spillway`) on create, join, watch, resume and HTTPS guest admission. Invitations carry the public map ID before the fragment, for example `/invite/coop/<room>?map=gorge#<secret>`. A different map cannot claim the seat.
+Every welcome includes `mapId`. Omitting `mapId` on admission selects Frimas (`frontenac`). On other maps the client sends the same `mapId` (`gorge`, `line42`, `spillway`, `ruelle`, `ferry`, `beton` or `sugar-shack`) on create, join, watch, resume and HTTPS guest admission. Invitations carry the public map ID before the fragment, for example `/invite/coop/<room>?map=gorge#<secret>`. A different map cannot claim the seat.
 
 The table omits the two version fields on opening messages. For limited visibility use `"mode":"versus","fairPlay":true` when creating the room.
 
@@ -231,6 +231,7 @@ npm run test:private
 npm run test:private -- --map line42 --mode coop
 npm run test:private:tls
 npm run test:internet
+npm run test:internet -- --map sugar-shack --mode coop
 npm run test:spectate
 npm run test:spectate -- --mode coop
 npm run test:aim

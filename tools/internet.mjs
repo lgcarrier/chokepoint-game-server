@@ -55,12 +55,13 @@ async function localProxy() {
     '--host-resolver-rules=MAP '+name+' 127.0.0.1, EXCLUDE 127.0.0.1, MAP * ~NOTFOUND']};
 }
 
-async function play({host,guestOrigin},mode) {
+async function play({host,guestOrigin},mode,mapId) {
   const pages=[],addresses=new Set(),secrets=new Set();
+  const search=mapId==='frontenac' ? '' : '?map='+mapId;
   const options={waitUntil:'domcontentloaded'};
   const seat=mode==='coop' ? 'OPS-1' : 'MRC-1';
   let cancelled=false,owner;
-  const phase=label=>{stage=mode+' / '+label;};
+  const phase=label=>{stage=mapId+' / '+mode+' / '+label;};
 
   async function open(origin,mobile=false) {
     // browser.newPage gives each participant a fresh, isolated context.
@@ -109,6 +110,7 @@ async function play({host,guestOrigin},mode) {
     addresses.add(result.publicData);
     check(result.connection===status && result.role===role && result.seat===(role==='host'?'OPS-0':role==='spectator'?null:seat));
     check(result.room && !new URL(page.url()).hash);
+    check(await page.evaluate(()=>window.__CHOKEPOINT_MAP.id)===mapId);
     if (status==='playing') check(result.bots===8);
     return result;
   }
@@ -133,6 +135,7 @@ async function play({host,guestOrigin},mode) {
 
   async function redeem(client,link) {
     const {page}=client;
+    check(link.search===search);
     const response=await page.goto(link.href,options);
     check(response.status()===200 && response.headers()['referrer-policy']==='no-referrer');
     const join=page.locator('#join-match');
@@ -145,6 +148,7 @@ async function play({host,guestOrigin},mode) {
     ]);
     const body=reply.request().postDataJSON();
     check(body.room===link.pathname.split('/').at(-1) && body.mode===mode && body.invite===link.hash.slice(1));
+    check(body.mapId===mapId);
     return reply.status();
   }
 
@@ -165,6 +169,7 @@ async function play({host,guestOrigin},mode) {
     phase('create on loopback');
     owner=await open(host);
     await owner.page.goto(host+'/',options);
+    await owner.page.locator('#map').selectOption(mapId);
     await owner.page.locator('label[for='+mode+']').click();
     await owner.page.locator('#create-match').click();
     const {room}=await ready(owner,'host','waiting');
@@ -172,7 +177,7 @@ async function play({host,guestOrigin},mode) {
     await field.waitFor({state:'visible'});
     phase('HTTPS invitation');
     const link=new URL(await field.inputValue());
-    check(link.protocol==='https:' && !link.username && !link.password && !link.search);
+    check(link.protocol==='https:' && !link.username && !link.password && link.search===search);
     check(link.pathname==='/invite/'+mode+'/'+room && /^#[\w-]{43}$/.test(link.hash));
     if (guestOrigin) check(link.origin===guestOrigin);
     secrets.add(link.hash.slice(1));
@@ -317,7 +322,7 @@ async function play({host,guestOrigin},mode) {
     phase('credential isolation and browser errors');
     for (const value of secrets) check(value && !Array.from(addresses).some(s=>s.includes(value)));
     check(!owner.errors && !guest.errors && !third.errors);
-    console.log(mode,guestOrigin?'local TLS':'live TLS','passed guest WSS, two shooters, eight bots, bot handoff, reconnect, replay denial, QR scan, mobile spectator flight and revocation');
+    console.log(mapId,mode,guestOrigin?'local TLS':'live TLS','passed guest WSS, two shooters, eight bots, bot handoff, reconnect, replay denial, QR scan, mobile spectator flight and revocation');
   } finally {
     if (owner && !cancelled) await cancel().catch(()=>{});
     await Promise.all(pages.map(page=>page.close()));
@@ -325,7 +330,10 @@ async function play({host,guestOrigin},mode) {
 }
 
 try {
-  const {values:{mode,live}}=parseArgs({options:{live:{type:'string'},mode:{type:'string'}}});
+  const {values:{mode,live,map}}=parseArgs({options:{
+    live:{type:'string'},mode:{type:'string'},map:{type:'string',default:'frontenac'},
+  }});
+  check(/^[a-z0-9-]+$/.test(map));
   check(mode===undefined || mode==='coop' || mode==='versus');
   if (live!==undefined) check(/^http:\/\/127\.0\.0\.1:\d{1,5}\/?$/.test(live));
   stage='local guest proxy';
@@ -335,7 +343,7 @@ try {
     ...(process.env.CHROME_EXECUTABLE ? {executablePath:process.env.CHROME_EXECUTABLE} : {channel:process.env.CHROME_CHANNEL || 'chrome'}),
     args:config.args,
   });
-  for (const selected of mode?[mode]:live?['coop']:['coop','versus']) await play(config,selected);
+  for (const selected of mode?[mode]:live?['coop']:['coop','versus']) await play(config,selected,map);
 } catch (error) {
   // Browser errors, including navigation timeouts, can contain a full URL.
   const line=error.stack?.match(/internet\.mjs:\d+:\d+/)?.[0] || 'browser';

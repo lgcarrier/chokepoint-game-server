@@ -1,4 +1,4 @@
-import {gameBuild,protocol} from '../src/game.mjs';
+import {gameBuild,protocol,MULTIPLAYER_MAPS} from '../src/game.mjs';
 import assert from 'node:assert/strict';
 import {on,once} from 'node:events';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -72,7 +72,10 @@ const create=mode=>({type:'create',mode});
 test('map choice survives host, guest and spectator redirects',async t=>{
   const {url}=await fixture(t);
   const room=crypto.randomUUID();
-  for (const mapId of ['gorge','line42','spillway']) {
+  const lobby=await (await fetch(url+'/')).text();
+  const options=Array.from(lobby.matchAll(/<option value="([^"]+)"/g),m=>m[1]);
+  assert.deepEqual(options,MULTIPLAYER_MAPS);
+  for (const mapId of MULTIPLAYER_MAPS) {
     for (const path of ['/private/versus','/invite/versus/'+room,'/watch/versus/'+room,'/coop']) {
       const response=await fetch(url+path+'?map='+mapId+'&lang=fr',{redirect:'manual'});
       assert.equal(response.status,302);
@@ -96,13 +99,18 @@ test('admission rejects unknown maps and keeps shared rooms separate by map', {t
   assert.equal((await second.state()).status,'waiting');
 });
 
-for (const [mapId,spawn] of Object.entries({gorge:[84,8.5,28],line42:[27.85,-8.5,70.5],spillway:[54.5,14,14]}))
+const spawns={
+  gorge:[84,8.5,28],line42:[27.85,-8.5,70.5],spillway:[54.5,14,14],
+  ruelle:[46,0,12],ferry:[78,7.6,21],beton:[46,7.5,14],'sugar-shack':[45,0,13],
+};
+for (const [mapId,spawn] of Object.entries(spawns))
   test(mapId+' pins player, spectator and reconnect to the same world',{timeout:20000},async t=>{
     const {join,deny}=await fixture(t);
     const host=await join({...create('versus'),mapId});
     assert.equal(host.hello.mapId,mapId);
     const {x,y,z}=player(await host.state(),'OPS-0').position;
-    assert.deepEqual([x,y,z],spawn);
+    // The deck height comes from a Float32 collision mesh.
+    assert.deepEqual([x,Number(y.toFixed(4)),z],spawn);
     const ticket=claim(host.hello);
     await deny(ticket,'invalidInvite');
     const guest=await join({...ticket,mapId});

@@ -33,7 +33,8 @@
       byId('toggle').textContent=t('Français','English');
       byId('invitation').textContent=label;
       byId('map').textContent=({frontenac:'Frimas',gorge:'Gorge',
-        line42:t('Line 42','Ligne 42'),spillway:t('Spillway','Déversoir')})[mapId];
+        line42:t('Line 42','Ligne 42'),spillway:t('Spillway','Déversoir'),
+        ruelle:'Ruelle',ferry:'Ferry',beton:'Béton','sugar-shack':t('Sugar Shack','Cabane à sucre')})[mapId];
       byId('mission').textContent=t('Bomb defusal','Désamorçage');
       byId('teams').textContent=t('5v5','5 contre 5');
       byId('mode').textContent=!mode ? '' : mode==='coop' ?

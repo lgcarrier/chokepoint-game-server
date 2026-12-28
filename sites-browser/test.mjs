@@ -4,6 +4,7 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {chromium} from 'playwright';
 import {buildBrowserHost} from './build.mjs';
+import {MULTIPLAYER_MAPS} from '../src/game.mjs';
 
 const {code,gameBuild,protocol}=await buildBrowserHost();
 const http=createServer((req,res)=>{
@@ -24,7 +25,7 @@ try {
     {executablePath:process.env.CHROME_EXECUTABLE}:{channel:process.env.CHROME_CHANNEL||'chrome'});
   const page=await browser.newPage();
   await page.goto('http://127.0.0.1:'+http.address().port);
-  const summary=await page.evaluate(async ({build,protocol})=>{
+  const summary=await page.evaluate(async ({build,protocol,maps})=>{
     let failure,ready=false;
     const worker=new Worker('/worker.js');
     const peers=new Map();
@@ -67,7 +68,7 @@ try {
     try {
       await wait(()=>ready,'worker readiness');
       await deny('intruder','guest',{type:'create',mode:'coop'},'forbidden');
-      for (const mapId of ['gorge','line42','spillway']) {
+      for (const mapId of maps) {
         const host=open(mapId,'host',{type:'create',mode:'versus',mapId,lobby:true,
           format:{ops:1,mrc:1,bots:false}});
         await wait(()=>host.welcome && host.lobby,'custom map host '+mapId);
@@ -216,7 +217,7 @@ try {
       check(!captain.hostChecks.rows.length && !viewer.hostChecks,'checks disabled in play');
       return result;
     } finally { worker.terminate(); }
-  },{build:gameBuild,protocol});
+  },{build:gameBuild,protocol,maps:MULTIPLAYER_MAPS.filter(id=>id!=='frontenac')});
   console.log('Frimas worker passed co-op, reconnect, spectator, lobby countdown, filtered versus, private host checks, guest input sharing and voluntary exits',summary);
 } finally {
   await browser?.close();

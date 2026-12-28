@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {dist} from '../src/game.mjs';
+import {dist,MULTIPLAYER_MAPS} from '../src/game.mjs';
 import {isFrimasAsset} from '../src/frimas-assets.mjs';
 import {prepareSitesAssets} from '../tools/sites-assets.mjs';
 
@@ -17,7 +17,7 @@ test('Sites game fragment contains only multiplayer scenes and starts both prese
   const output=await prepareSitesAssets(dir);
   await assert.rejects(prepareSitesAssets(dir),{code:'EEXIST'});
   const original=pathToFileURL(dist+'/');
-  const ids=['frontenac','gorge','line42','spillway'];
+  const ids=MULTIPLAYER_MAPS;
   const expected=(await readdir(original,{recursive:true})).filter(p=>isFrimasAsset('/'+p));
   expected.push('THIRD_PARTY_NOTICES.md','vendor/three/LICENSE','rendering/smaa/LICENSE.txt');
   for (const name of ['frimas','frimas-world','human-combat','human-controllers'])

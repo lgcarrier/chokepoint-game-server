@@ -40,7 +40,7 @@ allow('/local','client.css client.js connection.js match-menu.js match-options.j
 
 // The standard boot imports mods.js and its shared kit definitions. Several
 // renderer modules reuse art helpers housed under other official maps.
-// Serve just the four supported scenes and their explicit dependencies.
+// Serve just the supported scenes and their explicit dependencies.
 scripts('/maps/community/v2',`
   alloy alpine-sky arid-weather art canyon-terrain ceramic clay-weather connector desert-terrain
   district-format district dune factory-terrain format freight harbor-apron harbor-format harbor-port kit
@@ -55,7 +55,16 @@ scripts('/maps/official',`
   basilique/basilique-architecture basilique/basilique-landscape nightshift/nightshift-atrium
   nightshift/nightshift-offices nightshift/nightshift-operations nocturne/nocturne-houses
   nocturne/nocturne-interiors nocturne/nocturne-ornaments nocturne/nocturne-surroundings
+  dry-dock/drydock-placements rig09/rig09-detail rig09/rig09-materials
   switchback/switchback-layout switchback/switchback-manor worlds
+`);
+scripts('/maps/official/beton',`
+  aggregate art audio borders court duplex finishes gallery gameplay garden habitat horizon
+  layout parking props riverboat rounds scene signs skylights
+`);
+scripts('/maps/official/ferry',`
+  art environment finishes gameplay garage hull layout livery lounge-finish lounge machinery
+  outfit promenade river-banks scene superstructure vehicles
 `);
 scripts('/maps/official/frontenac',`
   frontenac-art frontenac-chateau frontenac-details frontenac-environment frontenac-festival
@@ -69,14 +78,22 @@ scripts('/maps/official/gorge',`
 scripts('/maps/official/line42',`
   art audio concourse finishes gameplay graphics layout platform rounds scene street wayfinding
 `);
+scripts('/maps/official/ruelle',`
+  art depanneur finishes foliage gameplay interiors joinery layout lighting murals plateau
+  rounds scene street-print street
+`);
 scripts('/maps/official/spillway',`
   architecture civil daylight environment finish gameplay hoists landscape layout machinery powerhouse-finish
   powerhouse roadworks rounds scene service-routes station water woodland
 `);
+scripts('/maps/official/sugar-shack',`
+  art boilers cellar deposits dining environment finishes fleet gameplay landscape layout props
+  scene sugar-prints thaw timber-graphics timber-roofs timber vehicles woodland
+`);
 scripts('/maps/shared',`
   bastion-sea chasm-environment common sandstone-palms
   basilique-art basilique-atelier basilique-environment basilique-finishes basilique-layout
-  basilique-ornaments basilique-winter chasm-art cloister-masonry desert-daylight industrial-materials
+  basilique-ornaments basilique-winter chasm-art cloister-masonry desert-daylight drydock-finishes industrial-materials
   isotope-storm map-weather-effects marquee-exterior masonry-finishes nightshift-art nocturne-art
   nocturne-materials switchback-landscape terracotta-materials village-detail-recipes
   village-procedural-finishes
@@ -92,6 +109,8 @@ scripts('/vendor/three','three.core.min three.module.min');
 allow('/assets/launcher',`
   reticle.svg backgrounds/frimas.webp vintage-maps/frontenac.jpg loading/frimas.webp loading/snow.webp
   vintage-maps/gorge.jpg vintage-maps/line42.jpg vintage-maps/spillway.jpg
+  vintage-maps/beton.jpg vintage-maps/ferry.jpg vintage-maps/ruelle.jpg vintage-maps/sugar-shack.jpg
+  loading/decks/rig09.webp loading/decks/switchback.webp loading/embers.webp
   loading/decks/cloister.webp loading/decks/nightshift.webp loading/decks/isotope.webp loading/rain.webp
   loading/c_squadron.webp loading/free_rifles-c4.webp loading/gi_7.webp loading/navtac.webp
   loading/red_cell-c4.webp loading/jackal_crew-c4.webp
