@@ -42,13 +42,13 @@ This is a visibility filter for a private trial. It can suppress offscreen audio
 
 ### Spectating a private match
 
-**After elimination**, the camera follows a living teammate in third person. Switch between surviving teammates, including bots. If your target dies, the camera moves to the next teammate. If nobody survives, the camera holds until the next round. Your own view returns on respawn. Click inside the game to recapture the mouse.
+**After elimination**, the camera follows a living teammate in first person. Press **V** to switch to third person. You can follow any surviving teammate, including bots. If your target dies, the camera moves to the next teammate. If nobody survives, the camera holds until the next round. Your own view returns on respawn. Click inside the game to recapture the mouse.
 
-**To invite a spectator**, choose **Create spectator link** in the waiting room or press **I** as host during play. Copy the link in the Spectator section. Send it privately to one trusted viewer. The viewer can see both teams, live positions and equipment, including behind cover. The stream has no spectator delay. The two player seats and eight bots remain unchanged. On the internet, the viewer clicks **Watch match**. Use separate browser profiles when testing both remote roles on the same machine.
+**To invite a spectator**, choose **Create spectator link** in the waiting room or press **I** as host during play. Copy the link in the Spectator section. Send it privately to one trusted viewer. The viewer starts in first person and can see both teams, live positions and equipment, including behind cover. The stream has no spectator delay. The two player seats and eight bots remain unchanged. On the internet, the viewer clicks **Watch match**. Use separate browser profiles when testing both remote roles on the same machine.
 
 **To watch on a phone**, scan the QR code in the host's spectator section, open the link, then tap **Watch match**. Scanning alone leaves the link available until someone accepts it. Keep the QR code private like the link. The host browser renders it locally for HTTPS invitations. A loopback-only address cannot work from a second device, so it has no code.
 
-On touch screens, use the arrows to switch players. Drag to orbit or look around. Tap the scene to hide or restore the controls, or to close the scoreboard. Select **Both teams** and **Free flight** to move with the **Forward** and **Back** buttons. Mobile viewing requires WebGL 2 and downloads the same map assets as desktop.
+On touch screens, use the arrows to switch players. In third person, drag to orbit. In free flight, drag to look around. Tap the scene to hide or restore the controls, or to close the scoreboard. Select **Both teams** and **Free flight** to move with the **Forward** and **Back** buttons. Mobile viewing requires WebGL 2 and downloads the same map assets as desktop.
 
 The spectator link expires after five minutes or when the room expires. The viewer can reconnect for 30 seconds after disconnection. **Revoke access** immediately invalidates the pending invitation or disconnects the viewer. Create another link to replace them. Spectators cannot start the simulation, keep a room alive, play a character or manage the match.
 

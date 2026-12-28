@@ -65,6 +65,15 @@ async function capture(page,label) {
   await page.screenshot({path:output.pathname+'spectate-'+mode+'-'+label+'.png',timeout:12000});
 }
 
+async function checkFirstPerson(page) {
+  await page.waitForFunction(()=>{
+    const gun=document.querySelector('.spectator-weapon');
+    const {target}=window.__G.spectator;
+    return target && gun.checkVisibility({visibilityProperty:true}) && gun.dataset.weapon===target.weapon &&
+      Math.hypot(window.__G.camera.position.x-target.position.x,window.__G.camera.position.z-target.position.z)<.01;
+  });
+}
+
 async function checkCard(page,full) {
   await page.waitForFunction(full=>{
     const card=document.querySelector('#cp-local .local-spectator .sp-card');
@@ -129,7 +138,7 @@ async function exercise({page,dead,scope,gear}) {
     const {team}=players.find(p=>p.id===seat);
     return {role,seat,team,allies:players.filter(p=>p.id!==seat && p.team===team && p.alive).map(p=>p.id)};
   });
-  function follow(id,mode='third') {
+  function follow(id,mode) {
     return page.waitForFunction(({id,mode,team})=>{
       const s=window.__spectator.state(), actor=window.__G.spectator.target;
       return s.active && s.side===team && s.mode===mode && s.target===id &&
@@ -150,29 +159,21 @@ async function exercise({page,dead,scope,gear}) {
   await page.keyboard.press('Escape');
   await menu.locator('[data-action=resume]').click();
   await menu.waitFor({state:'hidden'});
-  assert.equal(await camera.inputValue(),'third');
+  assert.equal(await camera.inputValue(),'fpv');
   assert.deepEqual(await camera.locator('option').allTextContents(),role==='host' ?
-    ['Third person','First person'] : ['Troisième personne','Première personne']);
+    ['First person','Third person'] : ['Première personne','Troisième personne']);
   assert.deepEqual(await target.evaluate(el=>Array.from(el.options,opt=>opt.value)),allies);
   assert.ok(await target.evaluate(el=>Array.from(el.options).every(o=>o.text.includes(o.value))));
   assert.deepEqual(await page.evaluate(()=>window.__spectator.targets().map(p=>p.id)),allies);
   const first=await target.inputValue(), next=allies[(allies.indexOf(first)+1)%allies.length];
-  await follow(first);
+  await follow(first,'fpv');
   await checkCard(page,false);
   if (role==='host') await capture(page,'host');
   await page.keyboard.press('Space');
-  await follow(next);
+  await follow(next,'fpv');
   await page.keyboard.press('Shift+Space');
-  await follow(first);
-  await page.keyboard.press('v');
   await follow(first,'fpv');
-  assert.equal(await camera.inputValue(),'fpv');
-  await page.waitForFunction(()=>{
-    const gun=document.querySelector('.spectator-weapon');
-    const {target}=window.__G.spectator;
-    return !gun.hidden && gun.dataset.weapon===target.weapon &&
-      Math.hypot(window.__G.camera.position.x-target.position.x,window.__G.camera.position.z-target.position.z)<.01;
-  });
+  await checkFirstPerson(page);
   if (role==='guest') await capture(page,'guest-fpv');
   await checkReticles(page,gear,first,true);
   // Start with the dot in the open rifle optic, then switch to a sniper.
@@ -195,7 +196,8 @@ async function exercise({page,dead,scope,gear}) {
       !document.querySelector('#cp-local .h-cross .c-dot').checkVisibility({visibilityProperty:true});
   },scope.level===1 ? '2.76×' : '11.48×');
   await page.keyboard.press('v');
-  await follow(first);
+  await follow(first,'third');
+  assert.equal(await camera.inputValue(),'third');
   await page.waitForFunction(()=>!document.querySelector('.cp-scope:not([hidden])'));
   scope.id=null;
 
@@ -236,13 +238,13 @@ async function exercise({page,dead,scope,gear}) {
   await board.waitFor({state:'hidden'});
 
   await target.selectOption(next);
-  await follow(next);
+  await follow(next,'third');
   dead.add(next);
   const successor=allies[(allies.indexOf(next)+1)%allies.length];
-  await follow(successor);
+  await follow(successor,'third');
   await page.waitForFunction(id=>document.querySelector('.local-spectator [data-spec=target]').value===id,successor);
   for (const id of allies) dead.add(id);
-  await follow(null);
+  await follow(null,'third');
   await page.keyboard.press('Space');
   await page.keyboard.press('v');
   assert.deepEqual(await page.evaluate(()=>window.__spectator.targets()),[]);
@@ -285,7 +287,10 @@ async function observe(host,guest,options) {
   await admitted();
   await dock.waitFor();
   assert.equal(await side.inputValue(),'both');
+  assert.equal(await camera.inputValue(),'fpv');
+  assert.equal(await observer.evaluate(()=>window.__spectator.state().mode),'fpv');
   await checkCard(observer,true);
+  await checkFirstPerson(observer);
   await capture(observer,'neutral');
   for (const team of ['OPS','MRC']) assert.ok(await target.locator('option[value^="'+team+'-"]').count());
 
@@ -317,16 +322,18 @@ async function observe(host,guest,options) {
   const other=await target.evaluate(el=>Array.from(el.options).find(o=>o.value!==el.value).value);
   await target.selectOption(other);
   await observer.waitForFunction(id=>window.__G.spectator.target?.id===id &&
-    window.__spectator.state().mode!=='ghost',other);
+    window.__spectator.state().mode==='fpv',other);
   await camera.selectOption('ghost');
   await side.selectOption('MRC');
   await observer.waitForFunction(()=>window.__spectator.state().side==='MRC' &&
-    window.__spectator.state().mode!=='ghost' && window.__G.spectator.target?.team==='MRC');
+    window.__spectator.state().mode==='fpv' && window.__G.spectator.target?.team==='MRC');
   assert.equal(await camera.locator('option[value=ghost]').count(),0);
 
+  await camera.selectOption('third');
   await observer.reload(options);
   await admitted();
   await dock.waitFor();
+  assert.equal(await camera.inputValue(),'fpv');
   await host.keyboard.press('i');
   await host.locator('#revoke-spectator').click();
   await observer.waitForFunction(()=>window.__localMatch.connection==='closed');

@@ -24,8 +24,8 @@ export function createObserver(playing,game,camera,nickname) {
       <select data-spec="target" aria-label="${t('Follow player','Suivre un joueur')}"></select>
       <button type="button" data-spec="next" aria-label="${t('Next teammate','Coéquipier suivant')}" title="${t('Space','Espace')}">▶</button>
       <select data-spec="mode" aria-label="${t('Camera','Caméra')}">
-        <option value="third">${t('Third person','Troisième personne')}</option>
         <option value="fpv">${t('First person','Première personne')}</option>
+        <option value="third">${t('Third person','Troisième personne')}</option>
       </select>
       <button type="button" data-spec="stats" aria-expanded="false">${t('Team stats','Tableau des scores')}</button>
       <button type="button" data-spec="hud">${t('Hide HUD','Masquer l’interface')} (H)</button>
@@ -39,7 +39,7 @@ export function createObserver(playing,game,camera,nickname) {
   const hint=document.createElement('span');
   hint.className='local-camera-hint';
   dock.prepend(hint);
-  let snapshot,team,listKey,cardKey;
+  let snapshot,team,listKey,cardKey,resetOrbit;
   const touch=matchMedia('(pointer: coarse)').matches;
   const flight=document.createElement('div');
   let flightPointer;
@@ -53,8 +53,8 @@ export function createObserver(playing,game,camera,nickname) {
   if (touch) {
     stats.textContent='Scores';
     el('[data-spec=hud]').textContent=t('Hide','Masquer');
-    mode.options[0].text=t('3rd person','3ᵉ personne');
-    mode.options[1].text=t('1st person','1ʳᵉ personne');
+    mode.options[0].text=t('1st person','1ʳᵉ personne');
+    mode.options[1].text=t('3rd person','3ᵉ personne');
     side.options[0].text=t('Both teams','2 équipes');
     // Keep the unobstructed view reversible without a keyboard.
     playing.parentElement.addEventListener('click',event=>{
@@ -155,11 +155,16 @@ export function createObserver(playing,game,camera,nickname) {
     if (dock.hidden) playing.parentElement.focus({preventScroll:true});
   }
   function cycle(delta) {
-    if (camera.next(delta) && game.spectator.mode==='ghost') camera.setMode('third');
+    if (camera.next(delta) && game.spectator.mode==='ghost') camera.setMode('fpv');
     refresh();
   }
   function switchMode(value) {
-    if (!mode.disabled) camera.setMode(value);
+    if (mode.disabled) return;
+    camera.setMode(value);
+    if (value==='third' && resetOrbit) {
+      camera.setPose({distance:2.7,orbitYaw:0,orbitPitch:.24});
+      resetOrbit=false;
+    }
     refresh();
   }
   function sync(packet,local) {
@@ -181,8 +186,8 @@ export function createObserver(playing,game,camera,nickname) {
       if (!local) camera.setSide('both');
       dock.hidden=false;
       playing.classList.remove('clean-observer');
-      camera.setMode('third');
-      camera.setPose({distance:2.7,orbitYaw:0,orbitPitch:.24});
+      camera.setMode('fpv');
+      resetOrbit=true;
     }
     snapshot=packet;
     refresh();
@@ -192,7 +197,7 @@ export function createObserver(playing,game,camera,nickname) {
   mode.onchange=()=>switchMode(mode.value);
   side.onchange=()=>{ if (!team) camera.setSide(side.value); refresh(); };
   target.onchange=()=>{
-    if (camera.follow(target.value) && game.spectator.mode==='ghost') camera.setMode('third');
+    if (camera.follow(target.value) && game.spectator.mode==='ghost') camera.setMode('fpv');
     refresh();
   };
   el('[data-spec=hud]').onclick=toggleHUD;
