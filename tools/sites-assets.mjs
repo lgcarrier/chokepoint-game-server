@@ -19,13 +19,6 @@ async function source(path) {
   return file;
 }
 
-// A few weapon layers use another operator as a fallback. The guest allowlist
-// permits those paths, but only the layers named by the roster exist in dist.
-function hasAtlas(path,roster) {
-  const key=/^assets\/vintage\/(?:roster|locomotion\/upper)\/(\w+)-(\w+)\.(?:json|webp)$/.exec(path);
-  return !key || roster.heldItems[key[1]]?.includes(key[2]);
-}
-
 export async function multiplayerCatalog() {
   const registry=JSON.parse(await readFile(await source('registry.json'),'utf8'));
   const worlds=await readFile(await source('maps/official/worlds.js'),'utf8');
@@ -47,12 +40,14 @@ export async function multiplayerCatalog() {
 export async function prepareSitesAssets(destination) {
   const directory=resolve(destination);
   const roster=JSON.parse(await readFile(await source('assets/vintage/roster.json'),'utf8'));
+  if (roster.artRevision!=='whole-v2') throw Error('Rebuild the game with the C++++ operator roster');
   const filtered=await multiplayerCatalog();
   const paths=new Set(notices);
   for (const name of simulation) paths.add('engine/simulation/'+name+'.js');
   for (const url of frimasAssets()) {
     // /local belongs to the match client, which is built separately.
-    if (!url.startsWith('/local/') && hasAtlas(url.slice(1),roster)) paths.add(url.slice(1));
+    // Every supported loadout now has its own complete set of four pages.
+    if (!url.startsWith('/local/')) paths.add(url.slice(1));
   }
 
   // Fail if a release is already present. Only clean up an incomplete output

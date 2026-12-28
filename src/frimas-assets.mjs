@@ -35,7 +35,7 @@ scripts('/engine/simulation',`
   clearance collision defusal equipment flashbang hearing hit-volumes hostage-frames human-movement multiplayer-maps prediction radio
   round-bots round sounds
 `);
-scripts('/engine/sprites','actors atlas c4 carrier controller gear gear-preload gear-renderer network-gear opening-sheets operator operator-picker view-cache visitor');
+scripts('/engine/sprites','actors atlas c4 carrier controller gear gear-preload gear-renderer network-gear opening-sheets operator operator-pages operator-picker operator-pose view-cache visitor');
 allow('/local','client.css client.js connection.js match-menu.js match-options.js private.css private.js reconciliation.js view.js observer.js');
 
 // The standard boot imports mods.js and its shared kit definitions. Several
@@ -165,7 +165,9 @@ const shortGuns='arden_r90 bauer_s9 m10_micro moretti_12g moretti_auto12 rh_sub5
 const rifles='apex_338 arden_saw249 bauer_a77 bauer_recon kestrel_m4 kron_550_dmr kron_552 kz_47 rafale_556 rh_308_auto sentinel_556';
 const equipment='combat_knife frag_grenade smoke_grenade stun_grenade';
 const gear=[pistols,shortGuns,rifles,equipment,'c4'].join(' ');
-const held=gear+' defusal_kit unarmed kestrel_m4_suppressed rh_45_covert_suppressed';
+const companions=words('volk_9x19 rh_45_covert rh_45_covert_suppressed falcon_50 arden_57 combat_knife');
+const held=words(gear+' defusal_kit unarmed kestrel_m4_suppressed rh_45_covert_suppressed ballistic_shield')
+  .concat(companions.map(id=>'ballistic_shield_'+id));
 function atlas(directory,names) {
   allow(vintage+directory,names,'.json');
   allow(vintage+directory,names,'.webp');
@@ -179,12 +181,15 @@ allow(vintage+'uniforms',operators+' vip','.png');
 allow(vintage+'weapons',gear+' defuse-c4','.webp');
 allow(vintage+'props',gear+' defusal_kit ballistic_vest vest_helmet nvg kestrel_m4-suppressed rh_45_covert-suppressed','.webp');
 atlas('c4-brick','world');
-atlas('locomotion',operators);
+// Whole-body aliases point at the unarmed atlas. Other item pages are
+// requested only for the current loadout, action and camera elevation.
+allow(vintage+'roster',operators,'.json');
 atlas('roster','mr_whiskers');
 for (const skin of words(operators)) {
-  const layers=[skin,...words(held).map(item=>skin+'-'+item)].join(' ');
-  atlas('roster',layers);
-  atlas('locomotion/upper',layers);
+  for (const item of held) {
+    const key=skin+'-'+item;
+    atlas('roster',[key,key+'.motion',key+'.top',key+'.bottom'].join(' '));
+  }
   atlas(skin,rifles);
   atlas('equipment/'+skin,equipment+(operatorRoster.OPS.includes(skin) ? ' defuse-c4' : ' c4'));
 }

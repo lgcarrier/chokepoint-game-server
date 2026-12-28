@@ -31,23 +31,35 @@ try {
   await page.waitForTimeout(6200);
   const menu=await page.evaluate(async()=>{
     const {VintageAssets}=await import('/engine/sprites/atlas.js');
-    const {atlases}=await VintageAssets.loadRoster(__G.THREE,false,true);
-    const layers=Object.values(atlases).flatMap(a=>a.gait?[a.gait.legs,a.gait.upper]:[]);
+    const {roster,atlases}=await VintageAssets.loadRoster(__G.THREE,false,true);
+    const images=new Set();
+    for (const skin of [...roster.OPS,...roster.MRC]) {
+      const pistol=roster.OPS.includes(skin)?'rh_45_covert':'volk_9x19';
+      if (atlases[skin]!==atlases[skin+'-unarmed']) throw Error('Duplicate starting sheet for '+skin);
+      for (const key of [skin,skin+'-'+pistol]) {
+        const {frames,image,gait}=atlases[key];
+        if (gait || !frames.wholeBody || !frames.supplement || frames.poles?.length!==2 ||
+            !(image instanceof ImageBitmap) || !image.width || !image.height) throw Error('Invalid starter '+key);
+        images.add(image);
+      }
+    }
     const res=performance.getEntriesByType('resource').filter(r=>!r.name.includes('/wire'));
-    return {layers:layers.filter(l=>l instanceof ImageBitmap && l.width && l.height).length,
-      expected:layers.length,scale:__G.render.stats().scale,quality:__G.quality.name,
+    return {revision:roster.artRevision,sheets:images.size,
+      scale:__G.render.stats().scale,quality:__G.quality.name,
       limited:navigator.deviceMemory<=4 || __G.quality.name==='low',
       forced:__G.params.q || __G.params.dynres,
       wav:res.filter(r=>r.name.includes('.wav')).length,
       packs:res.filter(r=>r.name.includes('/audio/packs/')).map(r=>r.name.split('/').pop())};
   });
-  assert(menu.layers>0 && menu.layers===menu.expected);
+  assert.equal(menu.revision,'whole-v2');
+  assert.equal(menu.sheets,16);
   assert.equal(menu.scale,1);
   assert(!menu.forced);
   assert.equal(menu.wav,0);
   assert.equal(menu.packs.length,4);
   assert(menu.packs.some(p=>p.startsWith('radio-fr-')));
-  assert(!art.some(path=>path.includes('/locomotion/') && path.endsWith('.json')));
+  assert(!art.some(path=>path.includes('/locomotion/')));
+  assert(!art.some(path=>/\/roster\/.*\.(motion|top|bottom)\.(webp|json)$/.test(path)));
   await page.click('#room-ready');
   await page.waitForFunction(()=>__localMatch.connection==='playing');
   await page.keyboard.press('9');
@@ -108,5 +120,5 @@ try {
     assert(after.buffer[0]<before.buffer[0] && after.res[0]<before.res[0]);
   }
   assert.deepEqual(await page.evaluate(()=>__errors),[]);
-  console.log('Opening layers, French audio, knife draw and purchased smoke passed.');
+  console.log('Opening sheets, French audio, knife draw and purchased smoke passed.');
 } finally { await browser.close(); }

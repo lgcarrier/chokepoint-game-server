@@ -47,22 +47,25 @@ test('Multiplayer guest can stream equipment, movement, loading art and both aud
     ...['cloister','isotope','nightshift','rig09','switchback'].map(id=>'/assets/launcher/loading/decks/'+id+'.webp'),
     '/assets/hud/items/killfeed_atlas@2x_hl.png','/assets/vintage/ui/c4-overlay-led.png','/assets/vintage/ui/operator-lineup.png',
     '/assets/vintage/roster/gi_7-rh_45_covert_suppressed.webp','/assets/vintage/roster/mr_whiskers.json',
-    '/assets/vintage/locomotion/upper/navtac-stun_grenade.json','/assets/vintage/equipment/red_cell/c4.webp',
+    '/assets/vintage/roster/navtac-stun_grenade.motion.json','/assets/vintage/equipment/red_cell/c4.webp',
     '/assets/vintage/equipment/c_squadron/defuse-c4.json','/assets/vintage/weapons/arden_r90.webp',
     '/assets/audio/proving/arsenal/rh_45_covert.wav','/assets/audio/footsteps/snow/r3.wav',
     '/assets/radio/OPS/defused.wav','/assets/radio/fr-CA/MRC/planted.wav',
   ]) assert.ok(isFrimasAsset(path),path);
 });
 
-test('every selectable operator can display the supported held items and animation layers',async()=>{
+test('every selectable operator has a whole-body base, action and both elevation pages for each loadout',async()=>{
   const root='/assets/vintage/';
   const roster=JSON.parse(await readFile(join(dist,root,'roster.json'),'utf8'));
+  assert.equal(roster.artRevision,'whole-v2');
   for (const skin of [...roster.OPS,...roster.MRC]) {
     assert.ok(isFrimasAsset(root+'uniforms/'+skin+'.png'),skin);
-    for (const item of ['',...roster.heldItems[skin]]) {
-      if (item==='ballistic_shield') continue; // Unavailable in this pilot.
-      const key=skin+(item ? '-'+item : '');
-      for (const path of ['roster/'+key,'locomotion/upper/'+key,'locomotion/'+skin]) {
+    assert.equal(roster.aliases[skin],'roster/'+skin+'-unarmed');
+    const loadouts=[...roster.heldItems[skin],...roster.shieldCompanions[skin].map(id=>'ballistic_shield_'+id)];
+    assert.equal(new Set(loadouts).size,40);
+    for (const item of loadouts) {
+      const key='roster/'+skin+'-'+item;
+      for (const path of [key,key+'.motion',key+'.top',key+'.bottom']) {
         for (const extension of ['.json','.webp']) {
           assert.ok(isFrimasAsset(root+path+extension),path+extension);
         }
@@ -79,6 +82,9 @@ test('guest asset paths exclude lobby, training, other missions and arbitrary fi
     '/maps/official/frontenac/test.cpmap','/maps/official/nightshift/scene.js','/maps/community/scene.js',
     '/maps/official/rig09/scene.js','/maps/official/dry-dock/scene.js','/maps/official/ferry/secret.js',
     '/maps/community/v2/secret.js','/assets/vintage/roster/hostage.webp','/assets/vintage/props/secret.webp',
+    '/assets/vintage/locomotion/gi_7.webp','/assets/vintage/locomotion/upper/navtac-stun_grenade.json',
+    '/assets/vintage/roster/navtac.webp','/assets/vintage/roster/gi_7-ballistic_shield_unknown.motion.json',
+    '/assets/vintage/roster/gi_7-kestrel_m4.debug.webp','/engine/sprites/inspector-operator.js',
     '/assets/audio/footsteps/snow/secret.wav','/assets/radio/OPS/.hidden.wav','/local/../local/client.js',
     'engine/match.js','/engine//match.js','/engine/match.js?x=1','/local/client.js\n',null,undefined,
   ]) assert.equal(isFrimasAsset(path),false,String(path));
