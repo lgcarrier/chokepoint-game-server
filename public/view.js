@@ -384,7 +384,41 @@ export function createSnapshotRoster(state,remote,nickname,operator) {
   return {roster,radarPlayers,radarState,sync};
 }
 
-export async function createView(playing,config,menuOpen,nickname,operator) {
+// Revisions are local to a recipient and only arrive during buy time. A
+// completed decode still needs one draw, including the current spectator
+// camera. Never confirm a superseded roster or await anything on a live frame.
+export function createRoundPreparation(prepare,confirm) {
+  let current;
+  function update(snapshot,reset) {
+    const id=snapshot.assetRevision;
+    if (snapshot.status!=='playing' || snapshot.phase!=='freeze' || !id) {
+      current=undefined;
+    } else if (reset || !current || current.id!==id || current.round!==snapshot.round) {
+      current={id,round:snapshot.round,attempts:0,next:0};
+    }
+  }
+  function drew(snapshot,now) {
+    const task=current;
+    if (!task || task.loading || now<task.next) return;
+    if (task.loaded) {
+      // Repeat only if the host still advertises this revision after an
+      // acknowledgement was lost during a Direct / relay transition.
+      task.next=now+1000;
+      confirm({type:'assets',revision:task.id});
+      return;
+    }
+    if (task.attempts>=3) return;
+    task.loading=true;
+    task.attempts++;
+    prepare(snapshot).then(ok=>{task.loaded=ok;},()=>{}).finally(()=>{
+      task.loading=false;
+      if (!task.loaded) task.next=performance.now()+500*task.attempts;
+    });
+  }
+  return {update,drew,reset(){current=undefined;}};
+}
+
+export async function createView(playing,config,menuOpen,nickname,operator,sendControl,localProgress) {
   const game = await ready();
   const { VintageAssets } = await import('/engine/sprites/atlas.js');
   const { createNetworkGear } = await import('/engine/sprites/network-gear.js');
@@ -404,6 +438,17 @@ export async function createView(playing,config,menuOpen,nickname,operator) {
     skinFor:id=>roster.get(id)?.skin,
   });
   window.addEventListener('pagehide',()=>gear.dispose(),{once:true});
+  let startup,download;
+  const preparation=createRoundPreparation(async snapshot=>{
+    const [actors,kit,opening]=await Promise.all([
+      game.matchRounds.prepareSnapshotActors(snapshot),
+      gear.prepare(),
+      startup,
+      window.__spectator.ready(),
+      game.audio?.ready,game.matchRounds.radio?.ready,
+    ]);
+    return actors && kit && opening!==false;
+  },sendControl);
   let current, local, received, interval;
   const {createTacticalRadar}=await import('/engine/radar.js');
   const feedback=window.CZ.createSpectatorFeedback(playing,game.camera);
@@ -453,7 +498,19 @@ export async function createView(playing,config,menuOpen,nickname,operator) {
     local = roster.get(seat);
     if (seat!==null && !local) throw Error('Missing assigned seat');
     observer.sync(snapshot,local);
+    // Standalone hosts have no interactive lobby. Only start here when we
+    // know the assigned seat. A reconnect in combat must never start a pack.
+    if (!operator && local && !download && snapshot.round===1 && snapshot.phase==='freeze') {
+      download=new AbortController();
+      startup=game.vintageAssets.prepareMatch(local.skin,local.team,localProgress,download.signal)
+        .catch(()=>false).finally(()=>localProgress?.());
+    }
+    if (startup && snapshot.phase!=='freeze') {
+      download.abort();
+      startup=undefined;
+    }
     gear.update(snapshot,seat,game.spectator.target?.id);
+    preparation.update(snapshot,reset);
     game.matchRounds.snapshotCues?.(snapshot,fresh);
     if (document.hidden) state.events.length = 0;
     else {
@@ -489,6 +546,7 @@ export async function createView(playing,config,menuOpen,nickname,operator) {
     weaponView.update(focused ? fpv : null,state,dt,now,fpv===local ? aimHeld : undefined);
     game.render.suspendAdaptation=current.status!=='playing' || !!menuOpen();
     game.matchQA.step(seconds);
+    if (state.phase==='freeze') preparation.drew(current,clock);
     game.matchRounds.radio.update(seconds);
     effects.render(state.elapsed,fpv?.observation ?? fpv);
     radar.update(seconds);
@@ -496,5 +554,7 @@ export async function createView(playing,config,menuOpen,nickname,operator) {
   }
 
   return {apply,render,radar,observer,weaponView,menus:game.game.menus,
+    resetPreparation:preparation.reset,
+    prepareMatch:(...args)=>game.vintageAssets.prepareMatch(...args),
     get quality(){return game.quality.name;},get viewTick(){return remote.viewTick;}};
 }

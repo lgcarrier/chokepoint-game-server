@@ -79,6 +79,8 @@ root.innerHTML = `
 document.body.append(root);
 const el = selector => root.querySelector(selector);
 const notice = el('.local-notice'), playing = el('.local-playing');
+const localDownload=sites ? null : document.createElement('div');
+if (localDownload) notice.append(localDownload);
 const feed = killFeed(el('.cp-match-corner'), player => (player.human && nickname(player.id)) || seatLabel(player));
 const help = el('.local-help'), board = el('.cp-match-scoreboard');
 let boardKey, pinned=false, tabHeld=false;
@@ -456,6 +458,9 @@ function showHUD() {
   el('.match-clock').classList.toggle('urgent',planted);
   const phaseLabel = phase === 'roundEnd' ? (state.winner === 'draw' ? t('Draw','Nulle') :
     state.winner+' · '+t('Round won','Manche gagnée')) : !me ? '' : !alive ? t('Eliminated','Éliminé') :
+    freeze && localDownload?.textContent ? localDownload.textContent :
+    freeze && state.preparing ? (state.assetRevision ? t('Preparing gear…','Préparation de l’équipement…') :
+      t('Waiting for players…','En attente des joueurs…')) :
     freeze ? t('B · Buy menu','B · Menu d’achat')+' '+t('O · Equipment','O · Équipement') : '';
   write(el('.cp-match-status'),phaseLabel);
   el('.cp-match-status').hidden = !phaseLabel;
@@ -505,7 +510,7 @@ function showEquipment(objective) {
   el('.cp-match-prompt').hidden = objective.actor !== seat || !objective.required;
   if (objective.actor === seat && objective.required) {
     write(el('.cp-match-prompt span'),objective.action === 'plant' ? t('Planting','Pose') : t('Defusing','Désamorçage'));
-    el('progress').value = objective.progress/objective.required;
+    el('.cp-match-prompt progress').value = objective.progress/objective.required;
   }
   write(el('.local-mouse'),t('Click to aim · Tab for scores · F4 for controls','Cliquer pour viser · Tab pour les scores · F4 pour les commandes'));
   el('.local-mouse').hidden = locked() || mouseFallback || !help.hidden || !board.hidden || menuOpen();
@@ -892,6 +897,8 @@ function connect() {
         if (session) session.welcome(packet);
         else token = packet.token;
         roomUI?.welcome(packet);
+        view.resetPreparation();
+        if (seat!==null && packet.roundAssets===true) sendControl({type:'assets',revision:0});
         seq = retryAt = 0;
       } else if (roomUI && packet.type==='inputHealth') {
         roomUI.inputHealth(packet);
@@ -933,6 +940,13 @@ function connect() {
         announce('closed',packet.reason==='revoked' ? t('Spectator access ended','Accès spectateur révoqué') :
           packet.reason==='cancelled' ? t('Match cancelled','Partie annulée') :
           t('Match expired','Partie expirée'));
+      } else if (packet.type==='assetTimeout') {
+        view.resetPreparation();
+        clearInput();
+        state=me=undefined;
+        announce('preparing',t('Equipment still loading','Chargement de l’équipement en cours'),
+          t('A bot is covering this round. Your seat is saved. We’ll try again next round.',
+            'Un bot vous remplace pour cette manche. Votre place est réservée. Nouvel essai à la prochaine manche.'));
       } else if (packet.type === 'state') {
         if (packet.probe) ws.send(JSON.stringify({type:'pong',id:packet.probe}));
         snapshot(packet);
@@ -967,6 +981,7 @@ function connect() {
     }
   };
   ws.onclose = ()=>{
+    if (ws===socket) view.resetPreparation();
     if (departing && ws===socket) return finishExit();
     if (ws!==socket || ['error','closed'].includes(connection) || (connection==='ended' && !roomUI?.enabled)) return;
     release();
@@ -1021,7 +1036,13 @@ window.addEventListener('pagehide',()=>{
   socket?.close();
 });
 const operator=sites ? (id,team)=>roomUI.operator(id,team) : undefined;
-createView(playing,MATCH_ROUND_CONFIG,menuOpen,nickname,operator).then(async result=>{
+function localProgress({done,total}={}) {
+  if (!localDownload) return;
+  localDownload.textContent=total && done<total ?
+    t('Preparing gear · ','Préparation de l’équipement · ')+Math.floor(100*done/total)+
+    (navigator.connection?.saveData ? t('%',' %') : t('% · ~101 MB · Wi-Fi recommended',' % · ~101 Mo · Wi-Fi recommandé')) : '';
+}
+createView(playing,MATCH_ROUND_CONFIG,menuOpen,nickname,operator,sendControl,localProgress).then(async result=>{
   view = result;
   const {mapNames}=window.__CHOKEPOINT_MAP;
   mapName=t(mapNames.en,mapNames.fr);
@@ -1036,7 +1057,7 @@ createView(playing,MATCH_ROUND_CONFIG,menuOpen,nickname,operator).then(async res
   prediction=createReconciliation(createMovementPrediction(window.__G.physics));
   if (sites) {
     roomUI=createRoomUI({notice,t,session,send:sendControl,
-      roster:await VintageAssets.getRoster(),createOperatorPicker,
+      roster:await VintageAssets.getRoster(),createOperatorPicker,prepareMatch:view.prepareMatch,
       network:()=>socket?.diagnostics?.(),inputReport:()=>socket?.inputReport?.(),transport:()=>socket});
     routeLabel=document.createElement('span');
     routeLabel.className='path';

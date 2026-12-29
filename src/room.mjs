@@ -7,6 +7,16 @@ import { operatorRoster } from './operators.mjs';
 const tickMs = 1000/TICK_RATE;
 const inputLifetimeMs = 250;
 const inputLifetimeTicks = Math.ceil(inputLifetimeMs*TICK_RATE/1000);
+const maxPreparationMs=30_000;
+
+// Only examine the snapshot this recipient is entitled to see. In particular,
+// never let a hidden enemy purchase invalidate a fair-play client's readiness.
+function roundAssets(packet,id,match) {
+  const local=packet.players.find(p=>p.id===id);
+  const held=packet.players.filter(p=>!p.hidden).map(p=>[p.id,p.team,p.weapon,!!p.silenced,p.spectatorItems]);
+  return JSON.stringify([match,packet.round,held,packet.teamDropItems,local.inventory,local.grenades,!!local.hasDefusalKit,
+    packet.objective.carrier===id,!!packet.objective.dropped]);
+}
 
 // Consume at most one new command per tick. A short queue preserves press /
 // release edges during bursts. Superseded movement never builds up indefinitely.
@@ -164,6 +174,8 @@ export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format
   }
   let status='waiting', deadline, observer;
   let match=1, startsAt, seconds=0;
+  let waitingUntil,stepNow,expiredAssets=false;
+  const covered=new Set();
   let revision=0;
   let timing,journal,game,alternate;
   resetSimulation(true);
@@ -175,6 +187,9 @@ export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format
     }
   }
   function resetSimulation(setup=false) {
+    waitingUntil=undefined;
+    expiredAssets=false;
+    covered.clear();
     timing=createTiming();
     journal=createJournal();
     // Keep the full starting budget for people arriving during setup.
@@ -214,6 +229,7 @@ export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format
     seconds=0;
   }
   function forget(seat) {
+    covered.delete(seat);
     revision++;
     seat.token=undefined;
     seat.expires=0;
@@ -283,6 +299,7 @@ export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format
       if (status!=='waiting' || startsAt!==undefined || !operatorRoster[team].includes(operator) ||
           seat.operators[team]===operator) return true;
       seat.operators[team]=operator;
+      if (seat.assets) seat.ready=false;
       notify(lobbyState());
       return true;
     }
@@ -343,9 +360,50 @@ export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format
     broadcast();
   }
 
+  function checkAssets(seat,packet) {
+    const assets=seat.assets;
+    const key=roundAssets(packet,seat.id,match);
+    if (assets.key!==key) {
+      assets.revision++;
+      assets.key=key;
+      assets.ready=false;
+    }
+    return assets.ready;
+  }
+  function readyForCombat() {
+    // Each round has one bounded wait, shared by the whole room. A spectator,
+    // a disconnected seat, or a peer without this capability can never block it.
+    if (expiredAssets) return true;
+    const timeout=waitingUntil!==undefined && stepNow>=waitingUntil;
+    for (const seat of seats) {
+      if (!seat.client || !seat.assets || covered.has(seat)) continue;
+      // Normal broadcasts update the revision throughout the freeze. If all
+      // clients acknowledged, recheck any changes since the last broadcast,
+      // including a purchase in the very step that would start combat.
+      if (!seat.assets.ready || !checkAssets(seat,snapshot(game,status,seat.id,seat.ack,
+          {events:[],equipment:[]},restricted,true))) {
+        if (timeout) {
+          covered.add(seat);
+          expiredAssets=true;
+          continue;
+        }
+        waitingUntil ??= stepNow+maxPreparationMs;
+        return false;
+      }
+    }
+    waitingUntil=undefined;
+    return !expiredAssets;
+  }
+  function notifyCoverage(seat) {
+    seat.client?.send({type:'assetTimeout',round:game.state.round});
+  }
   function send(seat,events) {
-    if (!seat.client) return;
-    const packet=timing.report(snapshot(game,status,seat.id,seat.ack,events,restricted));
+    if (!seat.client || covered.has(seat)) return;
+    const packet=timing.report(snapshot(game,status,seat.id,seat.ack,events,restricted,!!seat.assets));
+    if (status==='playing' && packet.phase==='freeze' && seat.assets) {
+      if (!checkAssets(seat,packet)) packet.assetRevision=seat.assets.revision;
+      if (waitingUntil!==undefined) packet.preparing=true;
+    }
     const now=performance.now();
     packet.probe=seat.latency.probe(now);
     packet.latencyMs=seat.latency.estimate(now);
@@ -393,7 +451,7 @@ export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format
     const seat=seats.find(s=>(slot===s.index || (!format && slot===undefined)) &&
       (token!==undefined ? !s.client && s.token===token && s.expires>now : available(s,now)));
     if (!seat || (!lobby && status==='ended')) return {error:token!==undefined ? 'invalidToken' : 'full'};
-    if (status==='playing' || (format && status==='waiting')) game.setController(seat.id,'human');
+    if (!covered.has(seat) && (status==='playing' || (format && status==='waiting'))) game.setController(seat.id,'human');
     // A player filling an empty slot must get their own ready vote before
     // the countdown can finish. Existing players keep their votes.
     if (format && startsAt!==undefined) {
@@ -406,11 +464,12 @@ export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format
       seat.operators={};
     }
     revision++;
-    Object.assign(seat,{client,token:randomUUID(),expires:Infinity,ready:false});
-    client.send({type:'welcome',mode,mapId,seat:seat.id,...(lobby && {role:seat.role}),token:seat.token,hz:TICK_RATE,
+    Object.assign(seat,{client,token:randomUUID(),expires:Infinity,ready:false,assets:null});
+    client.send({type:'welcome',mode,mapId,seat:seat.id,roundAssets:true,...(lobby && {role:seat.role}),token:seat.token,hz:TICK_RATE,
       ...(format && {format,slot:seat.index}),...(restricted && {fairPlay:true})});
     if (lobby) notify(lobbyState());
-    if (!lobby && status==='waiting' && seats.every(s=>s.client)) start(now);
+    if (covered.has(seat)) notifyCoverage(seat);
+    else if (!lobby && status==='waiting' && seats.every(s=>s.client)) start(now);
     else if (format && status==='waiting') broadcast();
     // A bot-controlled seat cannot be reactivated after matchEnd. The
     // rematch lobby supplies the score until the fresh game is created.
@@ -447,10 +506,20 @@ export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format
           return true;
         }
         if (packet.type==='lobby') return configure(seat,packet);
+        if (packet.type==='assets') {
+          const {revision}=packet;
+          if (Object.keys(packet).length!==2 || !Number.isSafeInteger(revision) || revision<0) return false;
+          // Zero opts in once for this transport. Confirmations from a stale
+          // roster or rematch are harmless and cannot release the next one.
+          if (!revision) seat.assets ??= {revision:0};
+          else if (seat.assets?.revision===revision) seat.assets.ready=true;
+          return true;
+        }
         if (packet.type==='pong') {
           seat.latency.echo(packet.id,performance.now());
           return true;
         }
+        if (covered.has(seat) && packet.type==='input') return true;
         return status!=='playing' || receive(game,seat,packet,lobby);
       },
       leave() { detach(false); },
@@ -483,12 +552,31 @@ export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format
       const began=performance.now();
       const commands = {}, views = {};
       for (const s of seats) {
-        if (!s.client) continue;
+        if (!s.client || covered.has(s) || expiredAssets) continue;
         const {input,viewTick}=consume(s,now,game.tick);
         commands[s.id]=input;
         views[s.id]=shotTick(game.tick,viewTick,s.latency.estimate(now));
       }
-      game.step(commands,views);
+      stepNow=now;
+      game.step(commands,views,readyForCombat);
+      if (expiredAssets) {
+        if (game.state.phase==='freeze') {
+          // Switch controllers between ticks. Keep the seat, invitation and
+          // host Worker alive, and give the other seats a clean start.
+          for (const seat of covered) {
+            game.setController(seat.id,'bot');
+            seat.queue=[];
+            seat.held=null;
+            seat.heldTicks=0;
+            notifyCoverage(seat);
+          }
+        } else expiredAssets=false;
+      }
+      if (covered.size && game.state.phase==='roundEnd') {
+        // Restore before next-round shopping, never during live combat.
+        for (const seat of covered) if (seat.client) game.setController(seat.id,'human');
+        covered.clear();
+      }
       deadline+=tickMs;
       if (game.state.phase==='matchEnd') {
         status='ended';

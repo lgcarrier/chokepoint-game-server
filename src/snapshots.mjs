@@ -13,7 +13,7 @@ function loadout(p,elapsed) {
     aiming:p.aiming,silencerUntil:p.silencerUntil};
 }
 
-function player(game,p,self,observedTeam,ownTeam) {
+function player(game,p,self,observedTeam,ownTeam,prepareTeam) {
   const {id,team,human,alive,position,yaw,pitch,speed,crouching,crouchBlend,walking,onGround,
     weapon,kills,deaths,points,drawUntil,reload,muzzleUntil,cooldown,punch,scoped,scopeLevel} = p;
   const pose = {id,team,human,alive,position,yaw,pitch,speed,crouching,crouchBlend,walking,onGround,
@@ -23,6 +23,15 @@ function player(game,p,self,observedTeam,ownTeam) {
   if (id===self) return {...pose,movement:game.movementState(id),...loadout(p,game.state.elapsed),
     canBuy:game.canBuy?.(p.id),...game.refunds?.(p.id),cpBlindRemaining:p.cpBlindRemaining};
   if (team===ownTeam) pose.economy=game.economy?.(id);
+  // A player can only follow living teammates after elimination. Prefetch
+  // their artwork by ID during freeze, without ammo, counts or receipts.
+  if (team===prepareTeam && alive) {
+    const items=new Set(p.inventory);
+    if (weapon) items.add(weapon);
+    for (const [item,count] of Object.entries(p.grenades)) if (count>0) items.add(item);
+    items.add(team==='OPS' ? 'defuse' : 'c4');
+    pose.spectatorItems=[...items];
+  }
   // Only a separately admitted, read-only viewer has an explicit null seat.
   if (self===null || (observedTeam && team===observedTeam)) {
     pose.observation=loadout(p,game.state.elapsed);
@@ -61,13 +70,15 @@ const cues = new Set(['live','roundStart','roundEnd','matchEnd','shot','damage',
   'reload','reloadStage','reloaded','weaponDropped','weaponPickedUp','bombDropped','bombPickedUp',
   'planted','defused','bombExploded','plantStarted','defuseStarted','defuseKitPickedUp','sideswap','buy','refund','radio']);
 
-export function snapshot(game,status,seat,ack,journal,fairPlay=false) {
+export function snapshot(game,status,seat,ack,journal,fairPlay=false,prepareAssets=false) {
   const {phase,round,elapsed,roundElapsed,remaining,freezeRemaining,score,winner,reason,
     objective,players,drops} = game.state;
   // Resolve from the current authoritative roster on every send. A seat ID
   // survives side changes, bot substitutions and the next round's respawn.
   const recipient=players.find(p=>p.id===seat);
   const observedTeam=status==='playing' && recipient?.human && recipient.alive===false ? recipient.team : null;
+  const prepareTeam=prepareAssets && status==='playing' && phase==='freeze' &&
+    recipient?.human && recipient.alive ? recipient.team : null;
   const events = journal.events.filter(e=>cues.has(e.type) &&
     (!['buy','refund'].includes(e.type) || (seat!==null && e.player===seat)) &&
     (e.type!=='radio' || (recipient?.human && recipient.team===e.team)) &&
@@ -77,7 +88,15 @@ export function snapshot(game,status,seat,ack,journal,fairPlay=false) {
     type:'state',tick:game.tick,status,...(seat===null ? {} : {ack}),phase,round,elapsed,roundElapsed,remaining,
     freezeRemaining,score,winner,reason,objective,
     drops:drops.map(({item,position,owner})=>({item,position,owner})),
-    players:players.map(p=>player(game,p,seat,observedTeam,recipient?.team)),events,equipment:journal.equipment,
+    players:players.map(p=>player(game,p,seat,observedTeam,recipient?.team,prepareTeam)),events,equipment:journal.equipment,
   };
+  if (prepareTeam) {
+    // Anyone on this side can pick up a gun replaced at spawn. Share only
+    // distinct art IDs, even when the drop itself is behind cover.
+    const owners=new Set(players.filter(p=>p.alive && p.team===prepareTeam).map(p=>p.id));
+    const items=new Set();
+    for (const {owner,item} of drops) if (owner && owners.has(owner)) items.add(item);
+    packet.teamDropItems=[...items].sort();
+  }
   return fairPlay ? restrictView(game,recipient,packet) : packet;
 }

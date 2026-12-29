@@ -33,7 +33,7 @@ export function screenGuard(wakeLock,report) {
   };
 }
 
-export function createRoomUI({notice,t,session,send,network,inputReport,transport,roster,createOperatorPicker}) {
+export function createRoomUI({notice,t,session,send,network,inputReport,transport,roster,createOperatorPicker,prepareMatch}) {
   const panel=notice.querySelector('#private-panel');
   const guard=document.createElement('div');
   guard.hidden=true;
@@ -92,6 +92,11 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       <button type="button" id="room-retry" hidden>${t('Retry Direct','Réessayer en direct')}</button>
       <div id="room-retry-status" role="status"></div>
     </div>
+    <section id="room-assets" hidden>
+      <div><label for="room-loaded"></label><output id="room-percent" aria-live="off"></output></div>
+      <progress id="room-loaded" max="100" value="0"></progress>
+      <p></p>
+    </section>
     <button type="button" id="room-ready" aria-pressed="false"></button>
     <output id="room-countdown" hidden></output>
     <label id="room-sharing" hidden>
@@ -111,6 +116,58 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
   const picker=createOperatorPicker(roster,operator=>edit({operator}),window.__G.events);
   find('roster').before(picker.element);
   const countdown=find('countdown');
+  const assets=find('assets'), loaded=find('loaded'), percent=find('percent');
+  const caption=assets.querySelector('label'), downloadInfo=assets.querySelector('p');
+  let loading;
+  function stopLoading() {
+    loading?.controller.abort();
+    loading=undefined;
+    assets.hidden=true;
+    ready.disabled=false;
+  }
+  // Fetch the selected sleeves while the room is open. A swapped seat or
+  // uniform owns a new completion, regardless of when the old one finishes.
+  function prepare(player) {
+    if (!player || !prepareMatch) return;
+    const {operator,team}=player;
+    if (loading?.operator===operator && loading.team===team) {
+      if (loading.failed) ready.textContent=t('Retry download','Réessayer le téléchargement');
+      return;
+    }
+    stopLoading();
+    const task=loading={operator,team,controller:new AbortController()};
+    assets.hidden=false;
+    ready.disabled=true;
+    downloadInfo.textContent=navigator.connection?.saveData ?
+      t('Data Saver · Essential gear only','Économiseur de données · Équipement essentiel seulement') :
+      t('About 101 MB extra on first load. Wi-Fi recommended.',
+        'Environ 101 Mo de plus au premier chargement. Wi-Fi recommandé.');
+    function report({done=0,total=1,phase}={}) {
+      if (task!==loading) return;
+      const n=Math.min(99,Math.floor(100*done/Math.max(1,total)));
+      loaded.value=n;
+      percent.textContent=n+t('%',' %');
+      caption.textContent=phase==='operators' ? t('Loading operators','Chargement des opérateurs') :
+        phase==='weapons' ? t('Loading weapons','Chargement des armes') :
+          t('Preparing gear','Préparation de l’équipement');
+    }
+    report();
+    prepareMatch(operator,team,report,task.controller.signal).catch(()=>false).then(ok=>{
+      if (task!==loading) return;
+      ready.disabled=false;
+      task.failed=!ok;
+      if (ok) {
+        loaded.value=100;
+        percent.textContent=t('100%','100 %');
+        caption.textContent=t('Equipment ready','Équipement prêt');
+        downloadInfo.textContent='';
+      } else {
+        caption.textContent=t('Download interrupted','Téléchargement interrompu');
+        ready.textContent=t('Retry download','Réessayer le téléchargement');
+      }
+    });
+  }
+  window.addEventListener('pagehide',stopLoading);
   const discovery=find('discovery'),toggle=find('internet'),stun=find('stun');
   function revealDiscovery(show){
     discovery.hidden=!show;
@@ -412,7 +469,13 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
     edit({name:clean});
   };
   team.onchange=()=>edit({team:team.value});
-  ready.onclick=()=>edit({ready:!local().ready});
+  ready.onclick=()=>{
+    if (loading?.failed) {
+      stopLoading();
+      ready.textContent=t('Ready','Prêt');
+      prepare(local());
+    } else if (!ready.disabled) edit({ready:!local().ready});
+  };
 
   const routeName=route=>route==='Sites'?t('Sites relay','Relais Sites'):
     route==='Direct'?t('Direct','Direct'):host;
@@ -709,7 +772,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       }
     }
     card.querySelector('.room-fields').hidden=!player || ended;
-    picker.show(ended ? null : player?.team,player?.operator,counting);
+    picker.show(ended ? null : player?.team,player?.operator,counting || !!player?.ready);
     find('sharing').hidden=!player || !canShare || ended;
     find('check').hidden=!format || ended;
     team.parentElement.hidden=!!format;
@@ -730,6 +793,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       ready.setAttribute('aria-pressed',String(player.ready));
       ready.textContent=player.ready ? t('Cancel ready','Annuler la confirmation') :
         ended ? t('Play again','Rejouer') : t('Ready','Prêt');
+      prepare(player);
     }
     countdown.hidden=!counting;
     countdown.textContent=counting ? t('Starting in ','Début dans ')+lobby.seconds+' s' : '';
@@ -775,6 +839,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       refreshPath();
     },
     welcome(packet){
+      stopLoading();
       resetSharing();
       canShare=session.role==='guest' && packet.inputReports===true;
       clearChecks();
@@ -798,6 +863,7 @@ export function createRoomUI({notice,t,session,send,network,inputReport,transpor
       if(lobby?.revision!==packet.revision)resetRelease();
       if(lobby?.stage==='setup' && packet.stage!=='setup')clearChecks();
       lobby=packet;
+      if (packet.stage==='playing') stopLoading();
       pending=false;
       error.hidden=true;
       if (format){
