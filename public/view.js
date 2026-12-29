@@ -292,6 +292,7 @@ export function createRemoteMotion(tuckHeight) {
         from:actor.position,eyeY:actor.position.y+actor.presentationEyeHeight,
         yaw:actor.yaw,pitch:actor.pitch,
         airborne:actor.networkHuman && !actor.onGround,crouching:actor.crouching,
+        operatorRow:actor.operatorRow,weapon:actor.weapon,silenced:!!actor.ammo?.[actor.weapon]?.silenced,
       };
       tracks.set(actor,path);
     }
@@ -316,6 +317,11 @@ export function createRemoteMotion(tuckHeight) {
       if (to.human) actor.presentationEyeHeight=lerp(eyeY,p.y+to.presentationEyeHeight,progress)-actor.position.y;
       actor.yaw=angle(yaw,to.yaw,progress);
       actor.pitch=lerp(pitch,to.pitch ?? 0,progress);
+      // Discrete frames follow the nearer sample. Stance and held-item
+      // switches take effect immediately, like the tuck and weapon above.
+      const same=path.crouching===to.crouching && path.weapon===to.weapon && path.silenced===!!to.silenced;
+      actor.operatorRow=progress<.5 && same && Number.isInteger(path.operatorRow) && Number.isInteger(to.operatorRow)
+        ? path.operatorRow : to.operatorRow;
       path.drawn=true;
     }
   }
@@ -328,7 +334,7 @@ export function createRemoteMotion(tuckHeight) {
 // Removing a row alone would leave a live, visible operator at its spawn.
 function hideActor(actor) {
   Object.assign(actor,{human:false,networkHuman:false,alive:false,position:null,
-    observation:undefined,weapon:null,ammo:{},crosshairSpread:undefined,networkShot:undefined,networkEquipment:null,primedGrenade:null});
+    observation:undefined,operatorRow:undefined,weapon:null,ammo:{},crosshairSpread:undefined,networkShot:undefined,networkEquipment:null,primedGrenade:null});
 }
 
 export function createSnapshotRoster(state,remote,nickname,operator) {
@@ -373,7 +379,7 @@ export function createSnapshotRoster(state,remote,nickname,operator) {
       const held=player.movement?.heldGrenade ?? player.observation?.heldGrenade;
       Object.assign(actor,player,{human:false,networkHuman:player.human,ammo,
         primedGrenade:held ? {type:held} : null,
-        scopeLevel:player.scopeLevel,
+        operatorRow:player.operatorRow,scopeLevel:player.scopeLevel,
         crosshairSpread:player.crosshairSpread ?? player.observation?.crosshairSpread,
         observation:player.observation,pitch:player.pitch ?? 0});
       // Uniforms travel in the lobby, independent of the gameplay snapshots.

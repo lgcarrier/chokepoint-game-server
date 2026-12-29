@@ -33,7 +33,7 @@ scripts('/engine/props',`
 scripts('/engine/rules','buy config demolition hostage-fear simulation vip');
 scripts('/engine/simulation',`
   clearance collision defusal equipment flashbang hearing hit-volumes hostage-frames human-movement multiplayer-maps prediction radio
-  round-bots round sounds
+  operator-data operator-frames operator-shapes operator-state round-bots round sounds
 `);
 scripts('/engine/sprites','actors atlas c4 carrier controller gear gear-preload gear-renderer match-preload network-gear opening-sheets operator operator-pages operator-picker operator-pose view-cache visitor');
 allow('/local','client.css client.js connection.js match-menu.js match-options.js private.css private.js reconciliation.js view.js observer.js');

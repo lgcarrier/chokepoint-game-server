@@ -67,6 +67,59 @@ test('side swaps, death, bot substitution and return preserve IDs, labels and re
   assert.equal(radarState.players[1].human,true);
 });
 
+test('operator frames use the nearer visible pose and respect immediate stance and equipment switches',()=>{
+  const {remote,roster,sync}=fixture();
+  function packet(tick,row,overrides={}) {
+    const players=lineup(1,1);
+    players[0].operatorRow=tick;
+    Object.assign(players[1],{operatorRow:row,crouching:false},overrides);
+    if (row===undefined) delete players[1].operatorRow;
+    sync({tick,players},'OPS-0',tick*1000/60,tick===0);
+    return players[1];
+  }
+  packet(0,0);
+  remote.draw(0);
+  const target=roster.get('MRC-0');
+  const next=packet(3,1);
+  remote.draw(20);
+  assert.equal(target.operatorRow,0);
+  assert.equal(next.operatorRow,1,'snapshot remains immutable');
+  assert.equal(roster.get('OPS-0').operatorRow,3,'local seat bypasses interpolation');
+  remote.draw(25);
+  assert.equal(target.operatorRow,1,'tie uses the newer sample');
+  remote.draw(50);
+  packet(6,2);
+  packet(9,3);
+  remote.draw(51);
+  assert.equal(target.operatorRow,1,'a burst cannot replace the last displayed source');
+  remote.draw(150);
+  assert.equal(target.operatorRow,3);
+  packet(12,4,{crouching:true});
+  remote.draw(151);
+  assert.equal(target.operatorRow,4);
+  remote.draw(200);
+  packet(15,5,{crouching:true,weapon:'kestrel_m4'});
+  remote.draw(201);
+  assert.equal(target.operatorRow,5);
+  remote.draw(250);
+  packet(18,6,{crouching:true,weapon:'kestrel_m4',silenced:true});
+  remote.draw(251);
+  assert.equal(target.operatorRow,6);
+  remote.draw(300);
+  packet(21,undefined,{crouching:true,weapon:'kestrel_m4',silenced:true});
+  remote.draw(301);
+  assert.equal(target.operatorRow,undefined,'no stale row if absent from the host');
+  packet(24,7);
+  remote.draw(400);
+  assert.equal(target.operatorRow,7);
+  packet(27,undefined,{hidden:true});
+  remote.draw(401);
+  assert.equal(target.operatorRow,undefined);
+  packet(30,8);
+  remote.draw(451);
+  assert.equal(target.operatorRow,8,'reveal starts without the old pose');
+});
+
 test('a late interpolation frame cannot restore a removed or restricted pose',()=>{
   const {native,remote,roster,radarState,sync}=fixture();
   sync({tick:0,players:lineup(5,5)},'OPS-0',0,true);

@@ -18,7 +18,7 @@ function player(game,p,self,observedTeam,ownTeam,prepareTeam) {
     weapon,kills,deaths,points,drawUntil,reload,muzzleUntil,cooldown,punch,scoped,scopeLevel} = p;
   const pose = {id,team,human,alive,position,yaw,pitch,speed,crouching,crouchBlend,walking,onGround,
     weapon,kills,deaths,points,drawUntil,reload,muzzleUntil,cooldown,punch,scoped,scopeLevel,
-    presentationEyeHeight:game.eyeHeight(id),magazine:p.ammo[weapon]?.ammo};
+    operatorRow:p.operatorRow,presentationEyeHeight:game.eyeHeight(id),magazine:p.ammo[weapon]?.ammo};
   if (p.ammo[weapon]?.silenced) pose.silenced=true;
   if (id===self) return {...pose,movement:game.movementState(id),...loadout(p,game.state.elapsed),
     canBuy:game.canBuy?.(p.id),...game.refunds?.(p.id),cpBlindRemaining:p.cpBlindRemaining};

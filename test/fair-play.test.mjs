@@ -64,6 +64,9 @@ test('versus sight follows actual Frimas cover and hides stale equipment on loss
   const contact=seat(defender), seen=row(contact,attacker);
   assert.deepEqual(seen.position,enemy.position);
   assert.equal(seen.silenced,true);
+  assert.ok(Number.isInteger(seen.operatorRow));
+  assert.equal(seen.operatorRow,enemy.operatorRow);
+  assert.ok(!('operatorRow' in row(initial,attacker)));
   for (const key of ['movement','ammo','inventory','money','health','canBuy','observation'])
     assert.ok(!(key in seen));
   assert.equal(contact.objective.carrier,attacker);
