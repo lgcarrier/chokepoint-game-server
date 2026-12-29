@@ -2,7 +2,7 @@
 
 **[Play solo](https://chokepoint.aidaredevils.chatgpt.site/)** · **[Play multiplayer](https://chokepoint-multiplayer.aidaredevils.chatgpt.site/)** · [Player manual](https://github.com/lgcarrier/chokepoint-game/blob/main/docs/player-manual.md)
 
-Host a private game of Bomb Defusal in your browser or on a Node.js server. Choose **Frimas**, **Gorge**, **Line 42**, **Spillway**, **Ruelle**, **Ferry**, **Béton** or **Sugar Shack**.
+Host a private game of Bomb Defusal or Hostage Rescue in your browser or on a Node.js server. Choose **Frimas**, **Gorge**, **Line 42**, **Spillway**, **Ruelle**, **Ferry**, **Béton** or **Sugar Shack**.
 
 | Host | Who can play | How to start |
 |---|---|---|
@@ -27,12 +27,20 @@ npm ci
 npm start
 ```
 
-Open [Private matches](http://127.0.0.1:8769/) in Chrome. Choose a map and **Co-op** or **Versus**, then **Create private match**. Guests and spectators follow the host’s map automatically. The language toggle switches between English and French.
+Open [Private matches](http://127.0.0.1:8769/) in Chrome. Choose a map, a mission and **Co-op** or **Versus**, then **Create private match**. Guests and spectators follow the host’s map and mission automatically. The language toggle switches between English and French.
 
 - **Copy link** gives one guest up to five minutes to enter. Anyone with that link can use it once, so treat it as a secret. **New link** revokes the previous link immediately. **Open guest window** opens a second local client. The first freeze begins when both players connect. Waiting rooms expire after ten minutes.
 - **Reconnect** in the same tab. The client automatically retries a dropped socket. Reloading also works while the tab has its session credential. Closing the tab or blocking session storage can prevent recovery. Upon detecting a disconnect, the server gives that actor to a scripted bot and reserves the seat for 30 seconds. An unclean disconnect may take up to two heartbeat intervals (about ten seconds) to detect.
 - A returning player inherits the actor's current position, equipment and life state. The bot can spend money or die while in control. Both clients can be absent and the clock will still run until the last reservation expires. Hiding a tab releases controls while the connection remains open.
 - **I** opens the host menu during play. After a guest's reservation expires the host can copy a new invitation for the vacant seat. The guest cannot replace the host. If the host stays away, the guest can finish with a bot in that seat. The host can cancel while waiting or confirm **End match** during play. Closing a window alone leaves the room available for reconnection.
+
+### Hostage Rescue
+
+Choose **Hostage Rescue** to see maps with a rescue layout in the matching game build. Existing links default to Bomb Defusal. On local servers, a direct match URL such as [Sugar Shack co-op](http://127.0.0.1:8769/coop?map=sugar-shack&variant=hostage) starts a separate room from Defusal on the same map.
+
+Spec-Ops hold **E** for 0.6 seconds to escort a hostage. Under fire, stay close while they take cover. If they lose sight of you for three seconds more than six metres away, look for **H!** and hold **E** again to reassure them. A teammate or bot can recover the group. The host applies the [same rules as Solo](https://github.com/lgcarrier/chokepoint-game/blob/main/docs/hostage-rescue.md).
+
+Run `node tools/rescue.mjs` to check the lobby and two Chrome clients against a local match. The server and browser worker both read the built game catalog.
 
 ### Choosing visibility
 
@@ -70,7 +78,7 @@ npm run internet
 ```
 
 1. Wait for the local launcher address in the terminal. A [Cloudflare Quick Tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/) assigns a temporary guest hostname. DNS propagation may take a couple of minutes. Keep this computer awake. Use a different `PORT` if the local server is already running.
-2. Open [the local host launcher](http://127.0.0.1:8769/) on this machine. Check that the hint says **Internet match**. Choose a map and **Co-op** or **Versus**, then **Create private match**. Guests and spectators follow the host’s map automatically.
+2. Open [the local host launcher](http://127.0.0.1:8769/) on this machine. Check that the hint says **Internet match**. Choose a map, a mission and **Co-op** or **Versus**, then **Create private match**. Guests and spectators follow the host’s map and mission automatically.
 3. Use **Copy link** and send the complete HTTPS link directly to your friend. The first holder to click **Join match** within five minutes gets guest access. Preview requests alone cannot spend the link. Use **New link** if it was forwarded, stripped of its fragment or lost. This also revokes a pending download. End the match if an unintended guest has already joined.
 4. Your friend opens the link, chooses a language and clicks **Join match**. Allow time for the first load. Local checks saw roughly 84–87 MB of source resources, depending on language and actions. The host's upload speed and tunnel quality affect loading. The game starts when both sockets are ready. Use the same browser profile to reconnect. The 30-second reservation starts on detected disconnect after joining.
 5. Press **I** to replace a guest after the reservation expires or to end the match. To shut down the whole temporary host use Ctrl+C or run `npm run internet:stop` in another terminal in this directory with the same `PORT`. The connector also stops after two hours without a room. A restart creates a new guest hostname and discards all rooms.

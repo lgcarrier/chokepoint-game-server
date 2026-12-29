@@ -1,7 +1,7 @@
 // Exact paths for the authenticated multiplayer guest. Adding a file to dist or
 // public must never make it remotely readable by default. The gateway checks
 // the session, canonical path, query and resolved file before serving it.
-import {existsSync, readFileSync, readdirSync} from 'node:fs';
+import {existsSync, lstatSync, readFileSync, readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -30,7 +30,7 @@ scripts('/engine/props',`
   build catalog interior-catalog interior-dispatch interior-model-kit interior-modern
   interior-traditional landscape-catalog landscape-models yard-catalog yard-models
 `);
-scripts('/engine/rules','buy config demolition simulation vip');
+scripts('/engine/rules','buy config demolition hostage-fear simulation vip');
 scripts('/engine/simulation',`
   clearance collision defusal equipment flashbang hearing hit-volumes hostage-frames human-movement multiplayer-maps prediction radio
   round-bots round sounds
@@ -123,9 +123,13 @@ allow('/assets/hud/items',`
   stats_atlas.png stats_atlas@2x.png stats_atlas_mono.png stats_atlas@2x_mono.png
 `);
 
+const gameRoot=process.env.CHOKEPOINT_GAME_DIR || fileURLToPath(new URL('../../chokepoint-game',import.meta.url));
+// Only newer Frontenac and Sugar Shack builds share a civilian cast module.
+const castModule='/maps/shared/quebec-hostages.js';
+if (lstatSync(join(gameRoot,'dist',castModule),{throwIfNoEntry:false})?.isFile()) files.add(castModule);
+
 // Audio packs are optional and generated at build time. Only expose verified
 // release names, never an arbitrary file added to the pack directory.
-const gameRoot=process.env.CHOKEPOINT_GAME_DIR || fileURLToPath(new URL('../../chokepoint-game',import.meta.url));
 const packDir=join(gameRoot,'dist/assets/audio/packs');
 if (existsSync(packDir)) for(const entry of readdirSync(packDir,{withFileTypes:true})) {
   const match=/^(?:arsenal|effects|steps|radio-en|radio-fr)-([a-f0-9]{16})\.json$/.exec(entry.name);
@@ -184,7 +188,17 @@ atlas('c4-brick','world');
 // Whole-body aliases point at the unarmed atlas. Other item pages are
 // requested only for the current loadout, action and camera elevation.
 allow(vintage+'roster',operators,'.json');
-atlas('roster','mr_whiskers');
+// Rescue rounds rotate the civilian cast. Pin the approved atlas names here
+// so editing roster.json cannot expose additional files.
+atlas('roster',`
+  hostageA hostageB hostageC hostageD hostage scientist athlete
+  miss_petals mr_whiskers silver_fox vera_vesper sea_captain field_biologist dr_nakamura farid
+  victoria_sterling jessica old_joe nonna_rosa sleep_deprived_technician heidi bubba luna walter
+  hank sofia big_hank hockey_player diane ginette fiddler carnavalier maple_producer quebec_guide
+  jean_guy lifeguard groom retired_wrestler chef yoga_instructor rockstar runaway_bride foil_hat
+  librarian surfer butcher cowboy courier tourist_handbag mime sunburned_tourist magician janitor
+  disco_dave professor_hawthorne brother_matteo leila priest monsieur_laurent marina
+`);
 for (const skin of words(operators)) {
   for (const item of held) {
     const key=skin+'-'+item;

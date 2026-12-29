@@ -1,8 +1,9 @@
+import {supportsMission} from './missions.mjs';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {pathToFileURL} from 'node:url';
 import {WebSocket,WebSocketServer} from 'ws';
-import {gameBuild,protocol,modes,MULTIPLAYER_MAPS} from './game.mjs';
+import {gameBuild,protocol,modes} from './game.mjs';
 import {guestServer,httpsOrigin} from './guest.mjs';
 import {serve} from './http.mjs';
 import {createRoom} from './room.mjs';
@@ -47,8 +48,8 @@ function connect(socket,rooms,privateRooms,privateOnly,guest) {
     delete packet.build;
     if (guest) {
       if (packet.type!=='guest' || packet.room!==guest.room ||
-          (packet.mapId===undefined ? 'frontenac' : packet.mapId)!==guest.mapId ||
-          Object.keys(packet).some(k=>!['type','room','mapId'].includes(k)))
+          (packet.mapId===undefined ? 'frontenac' : packet.mapId)!==guest.mapId || (packet.variant ?? 'defusal')!==guest.variant ||
+          Object.keys(packet).some(k=>!['type','room','mapId','variant'].includes(k)))
         return reject('invalidJoin',true);
       const result=privateRooms.connectGuest(client,guest);
       if (result.error) return reject(result.error,true);
@@ -64,14 +65,14 @@ function connect(socket,rooms,privateRooms,privateOnly,guest) {
       clearTimeout(timeout);
       return;
     }
-    const {mode,token,mapId='frontenac'} = packet;
-    if (packet.type!=='join' || !modes.has(mode) || !MULTIPLAYER_MAPS.includes(mapId) ||
-        Object.keys(packet).some(k=>!['type','mode','mapId','token'].includes(k))) return reject('invalidJoin',true);
-    const key=mode+'/'+mapId;
+    const {mode,token,mapId='frontenac',variant='defusal'} = packet;
+    if (packet.type!=='join' || !modes.has(mode) || !supportsMission(mapId,variant) ||
+        Object.keys(packet).some(k=>!['type','mode','mapId','variant','token'].includes(k))) return reject('invalidJoin',true);
+    const key=mode+'/'+mapId+'/'+variant;
     if (token!==undefined && (typeof token!=='string'||!rooms.has(key))) return reject('invalidToken',true);
     let room = rooms.get(key);
     if (!room) {
-      room=createRoom(mode,{mapId});
+      room=createRoom(mode,{mapId,variant});
       rooms.set(key,room);
     }
     const result=room.join(client,token);

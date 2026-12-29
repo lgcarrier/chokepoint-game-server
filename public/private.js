@@ -222,6 +222,7 @@ export function privateMatch({mode,root,notice,t,release,send,onDismiss,sites=fa
     const link=new URL('/'+path+'/'+mode+'/'+room,internet || location.origin);
     const mapId=url.searchParams.get('map');
     if (mapId && mapId!=='frontenac') link.searchParams.set('map',mapId);
+    if (url.searchParams.get('variant')==='hostage') link.searchParams.set('variant','hostage');
     if (number!==undefined) link.searchParams.set('slot',number);
     link.hash=secret;
     return link.href;

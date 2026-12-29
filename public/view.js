@@ -490,13 +490,23 @@ export async function createView(playing,config,menuOpen,nickname,operator,sendC
     for (const key of ['phase','round','elapsed','roundElapsed','remaining','freezeRemaining','score','winner','reason']) {
       state[key] = snapshot[key];
     }
-    state.objective = {kits:[], ...snapshot.objective};
+    // Civilian meshes hold their actor reference for the entire round.
+    // Keep the received packet immutable, including its authoritative pose.
+    const objective=snapshot.objective;
+    if (objective.kind==='hostage') {
+      const actors=state.objective.hostages;
+      for (const [index,h] of objective.hostages.entries()) {
+        Object.assign(actors[index],h,{hidden:!!h.hidden});
+      }
+      state.objective={...objective,hostages:actors};
+    } else state.objective = {kits:[], ...objective};
     // Stable references avoid reallocating a Three.js prop every snapshot.
     state.drops = snapshot.drops.map(drop => state.drops.find(old => old.item === drop.item &&
       old.position.x === drop.position.x && old.position.y === drop.position.y &&
       old.position.z === drop.position.z && old.ammo?.silenced === drop.ammo?.silenced) ?? drop);
     local = roster.get(seat);
     if (seat!==null && !local) throw Error('Missing assigned seat');
+    game.matchRounds.snapshotMarkers?.(snapshot.status==='playing' ? local : null);
     observer.sync(snapshot,local);
     // Standalone hosts have no interactive lobby. Only start here when we
     // know the assigned seat. A reconnect in combat must never start a pack.

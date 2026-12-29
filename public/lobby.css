@@ -66,7 +66,7 @@ h1 {
 h1 svg {display:block;width:100%;overflow:visible;fill:currentColor}
 h1 tspan {fill:var(--gold)}
 .mission {display:flex;align-items:center;flex-wrap:wrap;gap:.8em;font-size:clamp(.92rem,1.3vw,1.2rem)}
-#map {
+.mission select {
   cursor:pointer;
   font:inherit;
   font-weight:700;
@@ -76,7 +76,7 @@ h1 tspan {fill:var(--gold)}
   border-radius:3px;
   padding:.4em .45em;
 }
-#map:hover {border-color:var(--gold)}
+.mission select:hover {border-color:var(--gold)}
 .mission span {display:flex;align-items:center;gap:.8em;color:#d6d3ce}
 .mission span::before {content:"";height:1em;width:1px;background:#f0eadc66}
 fieldset {margin:clamp(24px,5.8vh,68px) 0 clamp(18px,3.1vh,36px)}

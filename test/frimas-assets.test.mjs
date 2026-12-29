@@ -49,6 +49,7 @@ test('Multiplayer guest can stream equipment, movement, loading art and both aud
     '/assets/vintage/roster/gi_7-rh_45_covert_suppressed.webp','/assets/vintage/roster/mr_whiskers.json',
     '/assets/vintage/roster/navtac-stun_grenade.motion.json','/assets/vintage/equipment/red_cell/c4.webp',
     '/assets/vintage/equipment/c_squadron/defuse-c4.json','/assets/vintage/weapons/arden_r90.webp',
+    '/engine/rules/hostage-fear.js','/assets/vintage/roster/hostage.webp','/assets/vintage/roster/hostage.json',
     '/assets/audio/proving/arsenal/rh_45_covert.wav','/assets/audio/footsteps/snow/r3.wav',
     '/assets/radio/OPS/defused.wav','/assets/radio/fr-CA/MRC/planted.wav',
   ]) assert.ok(isFrimasAsset(path),path);
@@ -81,7 +82,7 @@ test('guest asset paths exclude lobby, training, other missions and arbitrary fi
     '/engine/simulation/frimas.js','/engine/solo.js','/assets/ml/model.bin','/assets/ml/policy.json',
     '/maps/official/frontenac/test.cpmap','/maps/official/nightshift/scene.js','/maps/community/scene.js',
     '/maps/official/rig09/scene.js','/maps/official/dry-dock/scene.js','/maps/official/ferry/secret.js',
-    '/maps/community/v2/secret.js','/assets/vintage/roster/hostage.webp','/assets/vintage/props/secret.webp',
+    '/maps/community/v2/secret.js','/assets/vintage/roster/hostage-secret.webp','/assets/vintage/props/secret.webp',
     '/assets/vintage/locomotion/gi_7.webp','/assets/vintage/locomotion/upper/navtac-stun_grenade.json',
     '/assets/vintage/roster/navtac.webp','/assets/vintage/roster/gi_7-ballistic_shield_unknown.motion.json',
     '/assets/vintage/roster/gi_7-kestrel_m4.debug.webp','/engine/sprites/inspector-operator.js',

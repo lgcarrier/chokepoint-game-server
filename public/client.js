@@ -2,6 +2,7 @@
 // controls before spectator.js registers its shortcuts in the capture phase.
 import { MATCH_ROUND_CONFIG } from '/engine/rules/config.js';
 import {roundBuyItems} from '/engine/rules/simulation.js';
+import {hostageStatus} from '/engine/interface.js';
 import {roundConfig} from '/engine/simulation/round.js';
 import {createBuyMenu} from '/engine/buy-menu.js';
 import {createMouseLook} from '/engine/mouse-look.js';
@@ -32,6 +33,7 @@ if (sites) {
 }
 const params = new URLSearchParams(location.search);
 const mode = params.get('localMatch'), mapId = params.get('map');
+const variant=params.get('variant') ?? 'defusal', rescue=variant==='hostage';
 let mapName;
 const { t, itemName, putIcon, killFeed } = window.CPCombatUI;
 const root = document.createElement('section');
@@ -41,7 +43,7 @@ root.className = 'cp-round-ui';
 root.dataset.spectatorWorld = '';
 root.innerHTML = `
   <section class="local-notice" role="status" hidden>
-    <small><b></b> &nbsp; / &nbsp; ${t('BOMB DEFUSAL', 'DÉSAMORÇAGE')}</small>
+    <small><b></b> &nbsp; / &nbsp; ${rescue ? t('HOSTAGE RESCUE','SAUVETAGE D’OTAGES') : t('BOMB DEFUSAL', 'DÉSAMORÇAGE')}</small>
     <strong></strong><span></span>
     <a target="_blank" rel="noopener" hidden>${t('Open second client', 'Ouvrir le deuxième client')} ↗</a>
   </section>
@@ -112,15 +114,15 @@ const playerHelp=[
   ['← ↑ ↓ →',t('Aim','Viser')], [t('LMB / Enter','Clic G / Entrée'),t('Fire','Tirer')],
   [t('Hold RMB','Maintenir le clic droit'),t('Aim · Tap for sniper zoom','Viser · Clic pour la lunette de précision')],
   ['T',t('Suppressor / burst / scope','Silencieux / rafale / lunette')], ['R',t('Reload','Recharger')],
-  ['E',t('Use · Plant · Defuse','Utiliser · Poser · Désamorcer')],
+  ['E',rescue ? t('Hold to escort or reassure','Maintenir pour escorter ou rassurer') : t('Use · Plant · Defuse','Utiliser · Poser · Désamorcer')],
   ['1 / 2 / 3',t('Primary / Pistol / Knife','Principale / Pistolet / Couteau')],
-  ['4 / 5',t('Cycle grenades · Hold fire to prime / C4','Grenades · Maintenir le tir pour dégoupiller / C4')],
+  rescue ? ['4',t('Cycle grenades','Changer de grenade')] : ['4 / 5',t('Cycle grenades · Hold fire to prime / C4','Grenades · Maintenir le tir pour dégoupiller / C4')],
   [t('Wheel / Q','Molette / Q'),t('Cycle inventory / Last item','Parcourir l’inventaire / Dernier objet')],
   ['Z / X / C',t('Radio · Tab + R to mute','Radio · Tab + R pour couper le son')],
   ['B / O',t('Buy menu / Equipment','Menu d’achat / Équipement')],
   ['F1 / F2',t('Auto-buy / Re-buy','Achat auto / Racheter')],
   ['7 / 8 / 9',t('Buy frag / flash / smoke','Acheter frag / flash / fumée')],
-  ['0',t('Buy defusal kit','Acheter une trousse')], [', / .',t('Buy primary / pistol ammo','Acheter munitions / pistolet')],
+  ...(rescue ? [] : [['0',t('Buy defusal kit','Acheter une trousse')]]), [', / .',t('Buy primary / pistol ammo','Acheter munitions / pistolet')],
 ];
 function showHelp(pressed) {
   help.hidden=!pressed || !board.hidden;
@@ -130,7 +132,7 @@ function showHelp(pressed) {
 function showControls(container) {
   const controls=me?.alive ? [...playerHelp,[
     (Object.values(prefs).includes('KeyG') ? '' : 'G, ')+t('Backspace / H','Retour arrière / H'),
-    t('Drop weapon / C4','Lâcher arme / C4'),
+    rescue ? t('Drop weapon','Lâcher l’arme') : t('Drop weapon / C4','Lâcher arme / C4'),
   ],[
     prefs.ping==='Mouse1' ? t('Middle click','Clic du milieu') : prefs.ping?.replace(/^Key/,'') || '—',
     t('Contextual ping','Signal contextuel'),
@@ -234,7 +236,7 @@ const picker=createSlotPicker({root,loadout:()=>me,active:()=>me?.weapon,
 const radio=createNetworkRadio({playing,board,send:command=>sample({radio:command}),
   state:()=>state,me:()=>me,active,nickname,seatLabel});
 const shopConfig=roundConfig(MATCH_ROUND_CONFIG,{
-  mode:'defusal',firearms:Object.keys(MATCH_ROUND_CONFIG.items),
+  mode:variant,firearms:Object.keys(MATCH_ROUND_CONFIG.items),
 });
 const money=el('.cp-match-money'), feedback=el('.local-feedback');
 const orders=new Map();
@@ -461,7 +463,8 @@ function showHUD() {
     freeze && localDownload?.textContent ? localDownload.textContent :
     freeze && state.preparing ? (state.assetRevision ? t('Preparing gear…','Préparation de l’équipement…') :
       t('Waiting for players…','En attente des joueurs…')) :
-    freeze ? t('B · Buy menu','B · Menu d’achat')+' '+t('O · Equipment','O · Équipement') : '';
+    freeze ? t('B · Buy menu','B · Menu d’achat')+' '+t('O · Equipment','O · Équipement') :
+    rescue && phase==='live' ? hostageStatus(objective,me,t) : '';
   write(el('.cp-match-status'),phaseLabel);
   el('.cp-match-status').hidden = !phaseLabel;
   updateBoard();
@@ -507,8 +510,13 @@ function showEquipment(objective) {
   write(el('.match-weapon-name'),itemName(me.weapon,true));
   write(el('.match-ammo-row b'),held ? me.grenades[held] : gun ? mag?.ammo ?? '' : '');
   write(el('.match-ammo-row span'),gun && mag ? '/ '+mag.reserve : '');
-  el('.cp-match-prompt').hidden = objective.actor !== seat || !objective.required;
-  if (objective.actor === seat && objective.required) {
+  const target=objective.hostages?.find(h=>h.id===objective.target);
+  el('.cp-match-prompt').hidden = !target && (objective.actor !== seat || !objective.required);
+  if (target) {
+    write(el('.cp-match-prompt span'),target.fear==='panic' ?
+      t('Hold E to reassure','Maintenir E pour rassurer') : t('Hold E to escort','Maintenir E pour escorter'));
+    el('.cp-match-prompt progress').value=target.actor===seat ? target.progress/shopConfig.hostageUseTime : 0;
+  } else if (objective.actor === seat && objective.required) {
     write(el('.cp-match-prompt span'),objective.action === 'plant' ? t('Planting','Pose') : t('Defusing','Désamorçage'));
     el('.cp-match-prompt progress').value = objective.progress/objective.required;
   }
@@ -871,6 +879,7 @@ function connect() {
   const request=session ? session.request() : {type:'join',mode,token};
   if (!request) return fail(t('Use your invitation link to join.','Utilisez votre lien d’invitation.'));
   if (mapId!=='frontenac') request.mapId=mapId;
+  if (rescue) request.variant=variant;
   // Phase 6 listeners still serve unmarked HTML during a running match.
   if (version) Object.assign(request,{protocol,build:window.CPGameplayBuild});
   if (roomUI && request.type==='create') Object.assign(request,{lobby:true,...roomUI.preferences()});
@@ -887,7 +896,7 @@ function connect() {
         return;
       }
       if (packet.type === 'welcome') {
-        if ((packet.mapId ?? 'frontenac')!==mapId || packet.mode!==mode)
+        if ((packet.mapId ?? 'frontenac')!==mapId || (packet.variant ?? 'defusal')!==variant || packet.mode!==mode)
           return fail(t('The invitation does not match this map or mode.','L’invitation ne correspond pas à cette carte ou à ce mode.'));
         state=me=boardKey=undefined;
         seat = packet.seat;

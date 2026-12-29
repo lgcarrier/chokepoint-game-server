@@ -4,7 +4,7 @@ import {build} from 'esbuild';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {dist,gameBuild,modes,protocol,seed} from '../src/game.mjs';
+import {dist,gameBuild,modes,protocol,seed,RESCUE_MAPS} from '../src/game.mjs';
 
 const dir=fileURLToPath(new URL('./',import.meta.url));
 export async function buildBrowserHost() {
@@ -25,6 +25,7 @@ export async function buildBrowserHost() {
             export {createFrimasSimulation,MULTIPLAYER_MAPS,TICK_RATE,MAX_REWIND_TICKS} from './frimas.js';
             export {actorCrosshairSpread} from '../combat/firearms.js';
             export const gameBuild=${JSON.stringify(gameBuild)},protocol=${protocol},seed=${seed};
+            export const RESCUE_MAPS=${JSON.stringify(RESCUE_MAPS)};
             export const modes=new Map(${JSON.stringify([...modes])});
           `,
         }));

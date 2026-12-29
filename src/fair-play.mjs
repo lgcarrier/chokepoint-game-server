@@ -26,7 +26,15 @@ export function restrictView(game,recipient,packet) {
   const planted=o.planted && (attackers || o.resolution==='exploded' || exposed(o.position));
   const dropped=o.dropped && (attackers || exposed(o.dropped));
   const working=known.has(o.actor);
-  const objective={
+  // OPS need their objective markers. A hidden hostage must not reveal
+  // the positions or IDs of the escorting team to the defenders.
+  const objective=o.kind==='hostage' ? {...o,hostages:o.hostages.map(h=>{
+    if (!attackers) return h;
+    if (!eyes.some(eye=>game.canSee(eye.id,h.id)) && !exposed(h.position))
+      return {id:h.id,skin:h.skin,position:null,rescued:h.rescued,hidden:true};
+    return {...h,actor:known.has(h.actor) ? h.actor : null,leader:known.has(h.leader) ? h.leader : null,
+      fearLeader:known.has(h.fearLeader) ? h.fearLeader : null};
+  })} : {
     kind:o.kind,planted:o.planted,fuse:o.fuse,resolution:o.resolution,
     carrier:known.has(o.carrier) ? o.carrier : null,
     dropped:dropped ? o.dropped : null,
@@ -43,7 +51,10 @@ export function restrictView(game,recipient,packet) {
     const {type,time,player}=cue;
     // Kill feed, round results and the final explosion are public. An
     // announcement that the bomb was armed need not identify the site.
-    if (type==='death') {
+    if (type.startsWith('hostage')) {
+      const h=objective.hostages?.find(h=>h.id===cue.id);
+      if (h && !h.hidden) events.push({type,time,id:h.id});
+    } else if (type==='death') {
       const {attacker,weapon,cause,headshot,wallbang,noscope,silenced,blind,backstab}=cue;
       events.push({type,time,player,attacker,weapon,cause,headshot,wallbang,noscope,silenced,blind,backstab});
     } else if (type==='bombExploded') events.push(cue);

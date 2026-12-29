@@ -4,6 +4,7 @@
   const path=/^\/(invite|watch)\/(coop|versus)\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(location.pathname);
   const [,access,mode,room]=path || [];
   const spectator=access==='watch';
+  const variant=new URLSearchParams(location.search).get('variant') ?? 'defusal';
   const mapId=new URLSearchParams(location.search).get('map') ?? 'frontenac';
   function takeInvite() {
     const secret=location.hash.slice(1);
@@ -35,7 +36,7 @@
       byId('map').textContent=({frontenac:'Frimas',gorge:'Gorge',
         line42:t('Line 42','Ligne 42'),spillway:t('Spillway','Déversoir'),
         ruelle:'Ruelle',ferry:'Ferry',beton:'Béton','sugar-shack':t('Sugar Shack','Cabane à sucre')})[mapId];
-      byId('mission').textContent=t('Bomb defusal','Désamorçage');
+      byId('mission').textContent=variant==='hostage' ? t('Hostage Rescue','Sauvetage d’otages') : t('Bomb defusal','Désamorçage');
       byId('teams').textContent=t('5v5','5 contre 5');
       byId('mode').textContent=!mode ? '' : mode==='coop' ?
         t('Co-op','En coopération') : t('Versus','Face à face');
@@ -84,7 +85,7 @@
         const response=await fetch('/admit',{
           method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',
           cache:'no-store',referrerPolicy:'same-origin',signal:AbortSignal.timeout(15000),
-          headers:{'Content-Type':'application/json'},body:JSON.stringify({room,mode,mapId,invite,...(spectator && {spectator:true})}),
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({room,mode,mapId,variant,invite,...(spectator && {spectator:true})}),
         });
         if (response.status===200) {
           const {location:target}=await response.json();

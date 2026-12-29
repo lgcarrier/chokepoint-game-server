@@ -235,3 +235,25 @@ test('room timing includes synchronous client sends and expires old samples',t=>
   assert.equal(latest.serverHz,60);
   assert.equal(latest.stepP99Ms,1);
 });
+
+test('Rescue markers stay with OPS and hidden civilians do not disclose the escort to Mercs',()=>{
+  const game=createFrimasSimulation({mapId:'sugar-shack',variant:'hostage',humans:[defender,attacker]});
+  const [h]=game.state.objective.hostages;
+  Object.assign(h,{fear:'panic',fearLeader:defender,actor:defender,progress:.3});
+  const journal={events:[{type:'hostageDamage',id:h.id,attacker:defender}],equipment:[]};
+  const host={...game,canSee:()=>false,canSeePoint:()=>false,hostageTarget:()=>h};
+  const ops=snapshot(host,'playing',defender,1,journal,true);
+  const mrc=snapshot(host,'playing',attacker,1,journal,true);
+  assert.equal(ops.objective.target,h.id);
+  assert.equal(ops.objective.hostages[0].fear,'panic');
+  assert.equal(mrc.objective.target,undefined);
+  assert.deepEqual(mrc.objective.hostages[0],{id:h.id,skin:h.skin,position:null,rescued:false,hidden:true});
+  assert.equal(mrc.events.length,0);
+  host.canSee=(eye,id)=>id===h.id;
+  const visible=snapshot(host,'playing',attacker,1,journal,true);
+  assert.deepEqual(visible.objective.hostages[0].position,h.position);
+  assert.equal(visible.objective.hostages[0].fearLeader,null);
+  assert.equal(visible.objective.hostages[0].actor,null);
+  assert.equal(visible.events[0].attacker,undefined);
+  assert.equal(h.fearLeader,defender);
+});

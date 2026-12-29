@@ -1,4 +1,4 @@
-import {gameBuild,protocol,MULTIPLAYER_MAPS} from '../src/game.mjs';
+import {gameBuild,protocol,MULTIPLAYER_MAPS,RESCUE_MAPS} from '../src/game.mjs';
 import assert from 'node:assert/strict';
 import {on,once} from 'node:events';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -73,8 +73,19 @@ test('map choice survives host, guest and spectator redirects',async t=>{
   const {url}=await fixture(t);
   const room=crypto.randomUUID();
   const lobby=await (await fetch(url+'/')).text();
-  const options=Array.from(lobby.matchAll(/<option value="([^"]+)"/g),m=>m[1]);
+  const options=Array.from(lobby.split('</select>')[0].matchAll(/<option value="([^"]+)"/g),m=>m[1]);
   assert.deepEqual(options,MULTIPLAYER_MAPS);
+  assert.ok(lobby.includes('data-rescue="'+RESCUE_MAPS.join(' ')+'"'));
+  assert.ok(RESCUE_MAPS.includes('sugar-shack'));
+  for (const mapId of MULTIPLAYER_MAPS) {
+    for (const path of ['/private/coop','/invite/versus/'+room,'/watch/coop/'+room,'/versus']) {
+      const response=await fetch(url+path+'?map='+mapId+'&variant=hostage',{redirect:'manual'});
+      if (!RESCUE_MAPS.includes(mapId)) { assert.equal(response.status,400); continue; }
+      const params=new URL(response.headers.get('location'),url).searchParams;
+      assert.equal(params.get('map'),mapId);
+      assert.equal(params.get('variant'),'hostage');
+    }
+  }
   for (const mapId of MULTIPLAYER_MAPS) {
     for (const path of ['/private/versus','/invite/versus/'+room,'/watch/versus/'+room,'/coop']) {
       const response=await fetch(url+path+'?map='+mapId+'&lang=fr',{redirect:'manual'});
@@ -450,3 +461,44 @@ test('voluntary exit frees only the departing seat and permits immediate replace
     host.send({type:'cancel'});
     for(const peer of [host,replacement,watching])assert.equal((await peer.read('closed')).reason,'cancelled');
   });
+
+
+test('Rescue rooms bind players, spectators and reconnects to the chosen mission',{timeout:30000},async t=>{
+  const {join,deny}=await fixture(t);
+  const mapId='sugar-shack', mission={mapId,variant:'hostage'};
+  for (const variant of ['vip','unknown',null,[],1])
+    await deny({...create('coop'),mapId,variant},'invalidJoin');
+  const host=await join({...create('coop'),...mission});
+  assert.equal(host.hello.variant,'hostage');
+  await deny({...claim(host.hello),mapId},'invalidInvite');
+  const guest=await join({...claim(host.hello),...mission});
+  const packet=await guest.state(s=>s.tick>0);
+  assert.equal(packet.objective.kind,'hostage');
+  assert.equal(packet.objective.hostages.length,4);
+  for (const h of packet.objective.hostages) {
+    assert.ok(h.skin && h.hostagePose && h.position && h.health>0);
+    assert.equal(h.fear,null);
+    assert.equal(h.leader,null);
+  }
+  host.send({type:'inviteSpectator'});
+  const {invite}=await host.read('spectator');
+  const watch={type:'watch',room:host.hello.room,invite,mapId};
+  await deny(watch,'invalidInvite');
+  const viewer=await join({...watch,...mission});
+  assert.equal((await viewer.state()).objective.hostages.length,4);
+  await guest.close();
+  await deny({...resume(guest.hello),mapId},'invalidToken');
+  const back=await join({...resume(guest.hello),...mission});
+  assert.equal(back.hello.seat,guest.hello.seat);
+  assert.equal((await back.state()).objective.kind,'hostage');
+});
+
+test('Co-op clients on one map with different objectives get separate rooms',{timeout:15000},async t=>{
+  const {join}=await fixture(t);
+  const params={type:'join',mode:'coop',mapId:'gorge'};
+  const a=await join(params);
+  const b=await join({...params,variant:'hostage'});
+  assert.equal(a.hello.seat,b.hello.seat);
+  assert.equal((await a.state()).objective.kind,'defusal');
+  assert.equal((await b.state()).objective.kind,'hostage');
+});

@@ -5,7 +5,7 @@ import {copyFile,lstat,mkdir,readFile,realpath,rm,stat,writeFile} from 'node:fs/
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {frimasAssets} from '../src/frimas-assets.mjs';
-import {dist, MULTIPLAYER_MAPS} from '../src/game.mjs';
+import {dist, MULTIPLAYER_MAPS, RESCUE_MAPS} from '../src/game.mjs';
 
 const simulation=['frimas','frimas-world','human-combat','human-controllers'];
 const notices=['THIRD_PARTY_NOTICES.md','vendor/three/LICENSE','rendering/smaa/LICENSE.txt'];
@@ -28,7 +28,10 @@ export async function multiplayerCatalog() {
     const map=registry.find(row=>row.id===id);
     const mission=map?.variants.find(row=>row.id==='defusal');
     if (!mission || map.package || !data[id]) throw Error('Missing official Defusal map '+id);
-    maps.push({...map,variants:[mission]});
+    // Keep Defusal first for existing links. Admit only the rescue variant
+    // offered by this build, even on maps with additional solo missions.
+    const rescue=RESCUE_MAPS.includes(id) && map.variants.find(row=>row.id==='hostage');
+    maps.push({...map,variants:rescue ? [mission,rescue] : [mission]});
     bounds[id]=data[id];
   }
   return new Map([

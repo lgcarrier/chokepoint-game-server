@@ -1,5 +1,6 @@
+import {supportsMission} from './missions.mjs';
 import { randomUUID } from 'node:crypto';
-import { createFrimasSimulation, MULTIPLAYER_MAPS, TICK_RATE, MAX_REWIND_TICKS, modes, seed } from './game.mjs';
+import { createFrimasSimulation, TICK_RATE, MAX_REWIND_TICKS, modes, seed } from './game.mjs';
 import { createLatency, shotTick, snapshotTicks } from './latency.mjs';
 import { createJournal, snapshot } from './snapshots.mjs';
 import { operatorRoster } from './operators.mjs';
@@ -158,8 +159,8 @@ function customRoster(hostTeam,sizes) {
   return ids;
 }
 
-export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format ? 90_000 : 30_000,fairPlay=false,onOpenSlot}={}) {
-  if (!MULTIPLAYER_MAPS.includes(mapId)) throw RangeError('Invalid multiplayer map');
+export function createRoom(mode,{mapId='frontenac',variant='defusal',lobby,reserveMs=lobby?.format ? 90_000 : 30_000,fairPlay=false,onOpenSlot}={}) {
+  if (!supportsMission(mapId,variant)) throw RangeError('Invalid multiplayer map');
   const restricted=mode==='versus' && fairPlay===true;
   const format=lobby?.format;
   if (format!==undefined && (mode!=='versus' || !validFormat(format))) throw RangeError('Invalid match format');
@@ -195,7 +196,7 @@ export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format
     // Keep the full starting budget for people arriving during setup.
     // Actual bot substitutes buy at tick zero when the match starts.
     const humans=seats.filter(s=>!format || setup || s.client).map(s=>s.id);
-    game=createFrimasSimulation({mapId,seed,humans,teamSizes,maxRewindTicks:MAX_REWIND_TICKS,onEquipment:journal.onEquipment});
+    game=createFrimasSimulation({mapId,variant,seed,humans,teamSizes,maxRewindTicks:MAX_REWIND_TICKS,onEquipment:journal.onEquipment});
     if (!game.movementState || !MAX_REWIND_TICKS) throw Error('Rebuild chokepoint-game with Phase 4 support');
     if (format && setup) for (const s of seats) if (s.index!==0) game.setController(s.id,'bot');
     journal.drain(game);
@@ -424,7 +425,7 @@ export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format
     if (restricted) return {error:'forbidden'};
     if (observer || (!lobby && status==='ended')) return {error:'seatBusy'};
     observer=client;
-    client.send({type:'welcome',mode,mapId,seat:null,role:'spectator',hz:TICK_RATE,...(format && {format,slot:null})});
+    client.send({type:'welcome',mode,mapId,...(variant==='hostage' && {variant}),seat:null,role:'spectator',hz:TICK_RATE,...(format && {format,slot:null})});
     if (lobby) client.send(lobbyState());
     observe(journal.restore(game,TICK_RATE));
     return {leave(){ if (observer===client) observer=undefined; }};
@@ -465,7 +466,7 @@ export function createRoom(mode,{mapId='frontenac',lobby,reserveMs=lobby?.format
     }
     revision++;
     Object.assign(seat,{client,token:randomUUID(),expires:Infinity,ready:false,assets:null});
-    client.send({type:'welcome',mode,mapId,seat:seat.id,roundAssets:true,...(lobby && {role:seat.role}),token:seat.token,hz:TICK_RATE,
+    client.send({type:'welcome',mode,mapId,...(variant==='hostage' && {variant}),seat:seat.id,roundAssets:true,...(lobby && {role:seat.role}),token:seat.token,hz:TICK_RATE,
       ...(format && {format,slot:seat.index}),...(restricted && {fairPlay:true})});
     if (lobby) notify(lobbyState());
     if (covered.has(seat)) notifyCoverage(seat);

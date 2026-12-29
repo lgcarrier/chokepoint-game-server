@@ -1,5 +1,6 @@
+import {supportsMission} from './missions.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
-import {modes,MULTIPLAYER_MAPS} from './game.mjs';
+import {modes} from './game.mjs';
 import {createRoom,validFormat} from './room.mjs';
 
 const error=code=>({error:code});
@@ -15,14 +16,14 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
     if (!Number.isSafeInteger(value) || value<=0) throw RangeError('Invalid private room limit');
   }
 
-  function create(mode,mapId,client,requested,lobby) {
+  function create(mode,mapId,variant,client,requested,lobby) {
     const filtered=mode==='versus' && (fairPlay || requested===true);
     const format=lobby?.format;
     const reserveMs=reserve ?? (format ? 90_000 : 30_000);
     const capacity=format ? format.ops+format.mrc : 2;
     const guestSlot=slot=>Number.isInteger(slot) && slot>0 && slot<capacity;
     const room=randomUUID();
-    const game=createRoom(mode,{mapId,reserveMs,fairPlay:filtered,lobby,onOpenSlot});
+    const game=createRoom(mode,{mapId,variant,reserveMs,fairPlay:filtered,lobby,onOpenSlot});
     const waitingUntil=performance.now()+waitingMs;
     const peers=new Set();
     const invitations=new Map();
@@ -245,10 +246,10 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
     // Only this browser may then load the game and open its guest socket.
     function redeem(packet) {
       const now=performance.now();
-      if (packet.mode!==mode || (packet.mapId ?? 'frontenac')!==mapId || closed || isExpired(now) || finished()) return;
+      if (packet.mode!==mode || (packet.mapId ?? 'frontenac')!==mapId || (packet.variant ?? 'defusal')!==variant || closed || isExpired(now) || finished()) return;
       if (packet.spectator===true) {
         if (!canWatch(packet.invite,now)) return;
-        const current={key:newSecret(),mode,mapId,room,spectator:true};
+        const current={key:newSecret(),mode,mapId,variant,room,spectator:true};
         setViewer({status:'loading',grant:current,until:now+inviteMs});
         return current;
       }
@@ -256,7 +257,7 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
       // Custom Sites players must present their slot on the room channel.
       if (format || packet.spectator!==undefined || !packet.invite || packet.invite!==invite()?.invite || game.reservation(1)!==0) return;
       invitations.delete(1);
-      const current=grant={key:newSecret(),mode,mapId,room,until:now+inviteMs};
+      const current=grant={key:newSecret(),mode,mapId,variant,room,until:now+inviteMs};
       owner?.send({type:'invite',loading:true});
       return current;
     }
@@ -289,32 +290,32 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
       }
     }
     if (!format) renew();
-    rooms.set(room,{mapId,admit,advance,redeem,authorized,connectGuest,format});
+    rooms.set(room,{mapId,variant,admit,advance,redeem,authorized,connectGuest,format});
     return attach(client,undefined,0);
   }
 
   function connect(client,packet) {
     // Older links and clients omit the default. Check before consuming
     // an invitation or rotating a seat credential on a different map.
-    const {mapId='frontenac'}=packet;
-    if (!MULTIPLAYER_MAPS.includes(mapId)) return error('invalidJoin');
+    const {mapId='frontenac',variant='defusal'}=packet;
+    if (!supportsMission(mapId,variant)) return error('invalidJoin');
     if (packet.type==='create') {
       const lobby=allowLobby && packet.lobby===true;
-      if (!only(packet,'mode','mapId','fairPlay',...(lobby ? ['lobby','name','team','format'] : [])) ||
+      if (!only(packet,'mode','mapId','variant','fairPlay',...(lobby ? ['lobby','name','team','format'] : [])) ||
           ('format' in packet && (packet.mode!=='versus' || !validFormat(packet.format))) ||
           ('name' in packet && typeof packet.name!=='string') ||
           ('team' in packet && !['OPS','MRC'].includes(packet.team)) || !modes.has(packet.mode) ||
           ('fairPlay' in packet && (typeof packet.fairPlay!=='boolean' || packet.mode!=='versus'))) return error('invalidJoin');
       if (rooms.size>=maxRooms) return error('capacity');
       const format=packet.format && Object.freeze({...packet.format});
-      return create(packet.mode,mapId,client,packet.fairPlay,lobby && {name:packet.name,team:packet.team,format});
+      return create(packet.mode,mapId,variant,client,packet.fairPlay,lobby && {name:packet.name,team:packet.team,format});
     }
     const resume=packet.type==='resume', field=resume?'token':'invite';
     const record=rooms.get(packet.room);
     const slotted=record?.format && packet.type!=='watch';
     if ((!resume && packet.type!=='join' && packet.type!=='watch') ||
-        !only(packet,'room','mapId',field,...(slotted ? ['slot'] : []))) return error('invalidJoin');
-    if (!record || record.mapId!==mapId || typeof packet[field]!=='string' || !packet[field]) return error(resume?'invalidToken':'invalidInvite');
+        !only(packet,'room','mapId','variant',field,...(slotted ? ['slot'] : []))) return error('invalidJoin');
+    if (!record || record.mapId!==mapId || record.variant!==variant || typeof packet[field]!=='string' || !packet[field]) return error(resume?'invalidToken':'invalidInvite');
     return record.admit(client,packet);
   }
   return {

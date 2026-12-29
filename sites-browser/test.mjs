@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {chromium} from 'playwright';
 import {buildBrowserHost} from './build.mjs';
-import {MULTIPLAYER_MAPS} from '../src/game.mjs';
+import {MULTIPLAYER_MAPS,RESCUE_MAPS} from '../src/game.mjs';
 
 const {code,gameBuild,protocol}=await buildBrowserHost();
 const http=createServer((req,res)=>{
@@ -25,7 +25,7 @@ try {
     {executablePath:process.env.CHROME_EXECUTABLE}:{channel:process.env.CHROME_CHANNEL||'chrome'});
   const page=await browser.newPage();
   await page.goto('http://127.0.0.1:'+http.address().port);
-  const summary=await page.evaluate(async ({build,protocol,maps})=>{
+  const summary=await page.evaluate(async ({build,protocol,maps,rescueMaps})=>{
     let failure,ready=false;
     const worker=new Worker('/worker.js');
     const peers=new Map();
@@ -80,6 +80,20 @@ try {
         check(host.welcome.mapId===mapId && guest.welcome.mapId===mapId,'map selection '+mapId);
         send(mapId,{type:'cancel'});
         await wait(()=>host.transportClosed && guest.transportClosed,'close '+mapId);
+      }
+      for (const mapId of rescueMaps) {
+        const id=mapId+'-rescue';
+        const mission={mapId,variant:'hostage'};
+        const host=open(id,'host',{type:'create',mode:'coop',...mission});
+        await wait(()=>host.welcome && host.state,'rescue host '+mapId);
+        const {room,invite}=host.welcome;
+        const join={type:'join',room,invite,mapId};
+        await deny(id+'-wrong','guest',join,'invalidInvite');
+        const guest=open(id+'-guest','guest',{...join,...mission});
+        await wait(()=>guest.welcome && guest.state,'rescue guest '+mapId);
+        check(guest.welcome.variant==='hostage' && guest.state.objective.hostages.length>=2,'rescue roster '+mapId);
+        send(id,{type:'cancel'});
+        await wait(()=>host.transportClosed && guest.transportClosed,'close rescue '+mapId);
       }
       const owner=open('a','host',{type:'create',mode:'coop'});
       await wait(()=>owner.welcome && owner.state?.status==='waiting','host admission');
@@ -217,7 +231,7 @@ try {
       check(!captain.hostChecks.rows.length && !viewer.hostChecks,'checks disabled in play');
       return result;
     } finally { worker.terminate(); }
-  },{build:gameBuild,protocol,maps:MULTIPLAYER_MAPS.filter(id=>id!=='frontenac')});
+  },{build:gameBuild,protocol,rescueMaps:RESCUE_MAPS,maps:MULTIPLAYER_MAPS.filter(id=>id!=='frontenac')});
   console.log('Frimas worker passed co-op, reconnect, spectator, lobby countdown, filtered versus, private host checks, guest input sharing and voluntary exits',summary);
 } finally {
   await browser?.close();

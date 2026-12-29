@@ -9,7 +9,7 @@ import {startServer} from '../src/server.mjs';
 
 const origin='https://invite.example.test';
 const host=new URL(origin).host;
-async function setup(t,privateOptions,mapId) {
+async function setup(t,privateOptions,mapId,variant) {
   const server=await startServer({port:0,guestOrigin:origin,privateOptions});
   t.after(()=>server.close());
   const endpoint=server.guestUrl;
@@ -48,7 +48,7 @@ async function setup(t,privateOptions,mapId) {
     const [error]=await once(socket,'error');
     assert.match(error.message,/403/);
   }
-  const owner=await dial(null,{type:'create',mode:'coop',mapId},true);
+  const owner=await dial(null,{type:'create',mode:'coop',mapId,variant},true);
   const {mode,room,invite}=owner.hello;
   assert.ok(invite);
   return {local:server.url,get,admit,dial,owner,denySocket,ticket:{mode,room,invite},join:{type:'guest',room}};
@@ -76,6 +76,23 @@ test('HTTPS admission binds the selected map to the invitation, page and socket'
   assert.equal((await get(location.replace('spillway','gorge'),cookie)).status,403);
   assert.equal((await dial(cookie,{...join,mapId:'line42'})).hello.code,'invalidJoin');
   assert.equal((await dial(cookie,{...join,mapId})).hello.mapId,mapId);
+});
+
+test('An HTTPS Rescue invite, guest page and seat share the same objective',{timeout:20000},async t=>{
+  const mapId='sugar-shack',variant='hostage';
+  const {get,admit,dial,join,ticket}=await setup(t,undefined,mapId,variant);
+  const path='/invite/coop/'+ticket.room+'?map='+mapId;
+  assert.equal((await get(path+'&variant=hostage')).status,200);
+  assert.equal((await get(path+'&variant=vip')).status,403);
+  assert.equal((await admit({...ticket,mapId})).status,403);
+  const accepted=await admit({...ticket,mapId,variant});
+  const cookie=session(accepted);
+  const {location}=JSON.parse(accepted.text);
+  assert.equal(new URL(location,origin).searchParams.get('variant'),variant);
+  assert.equal((await get(location,cookie)).status,200);
+  assert.equal((await get(location.replace('variant=hostage','variant=defusal'),cookie)).status,403);
+  assert.equal((await dial(cookie,{...join,mapId})).hello.code,'invalidJoin');
+  assert.equal((await dial(cookie,{...join,mapId,variant})).hello.variant,variant);
 });
 
 test('guest listener serves only an invitation until an explicit same-origin redemption', {timeout:15000},async t=>{

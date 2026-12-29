@@ -68,7 +68,8 @@ export function createJournal() {
 
 const cues = new Set(['live','roundStart','roundEnd','matchEnd','shot','damage','death',
   'reload','reloadStage','reloaded','weaponDropped','weaponPickedUp','bombDropped','bombPickedUp',
-  'planted','defused','bombExploded','plantStarted','defuseStarted','defuseKitPickedUp','sideswap','buy','refund','radio']);
+  'planted','defused','bombExploded','hostageFollow','hostageDamage','hostageKilled','hostageRescued',
+  'plantStarted','defuseStarted','defuseKitPickedUp','sideswap','buy','refund','radio']);
 
 export function snapshot(game,status,seat,ack,journal,fairPlay=false,prepareAssets=false) {
   const {phase,round,elapsed,roundElapsed,remaining,freezeRemaining,score,winner,reason,
@@ -86,10 +87,14 @@ export function snapshot(game,status,seat,ack,journal,fairPlay=false,prepareAsse
   ).map(({impactGroup,...cue})=>cue);
   const packet={
     type:'state',tick:game.tick,status,...(seat===null ? {} : {ack}),phase,round,elapsed,roundElapsed,remaining,
-    freezeRemaining,score,winner,reason,objective,
+    freezeRemaining,score,winner,reason,objective:game.objectiveSnapshot?.() ?? objective,
     drops:drops.map(({item,position,owner})=>({item,position,owner})),
     players:players.map(p=>player(game,p,seat,observedTeam,recipient?.team,prepareTeam)),events,equipment:journal.equipment,
   };
+  if (objective?.kind==='hostage' && recipient?.alive && recipient.team==='OPS') {
+    const target=game.hostageTarget(seat);
+    if (target) packet.objective.target=target.id;
+  }
   if (prepareTeam) {
     // Anyone on this side can pick up a gun replaced at spawn. Share only
     // distinct art IDs, even when the drop itself is behind cover.

@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {dist,MULTIPLAYER_MAPS} from '../src/game.mjs';
+import {dist,MULTIPLAYER_MAPS,RESCUE_MAPS} from '../src/game.mjs';
 import {isFrimasAsset} from '../src/frimas-assets.mjs';
 import {prepareSitesAssets} from '../tools/sites-assets.mjs';
 
@@ -43,14 +43,16 @@ test('Sites game fragment contains only multiplayer scenes and starts both prese
   assert.equal(output.bytes,bytes);
   assert.match(output.build,/^[0-9a-f]{20}$/);
   const remaining=JSON.parse(await readFile(join(dir,'registry.json'),'utf8'));
-  assert.deepEqual(remaining.map(m=>[m.id,m.variants.map(v=>v.id)]),ids.map(id=>[id,['defusal']]));
+  assert.deepEqual(remaining.map(m=>[m.id,m.variants.map(v=>v.id)]),
+    ids.map(id=>[id,RESCUE_MAPS.includes(id) ? ['defusal','hostage'] : ['defusal']]));
   const {worlds}=await import(pathToFileURL(join(dir,'maps/official/worlds.js')));
   assert.deepEqual(Object.keys(worlds),ids);
   const full=(await import(new URL('maps/official/worlds.js',original))).worlds;
   for (const id of ids) assert.deepEqual(worlds[id],full[id]);
   const {createFrimasSimulation}=await import(pathToFileURL(join(dir,'engine/simulation/frimas.js')));
-  for (const mapId of ids) for (const humans of [['OPS-0','OPS-1'],['OPS-0','MRC-1']]) {
-    const sim=createFrimasSimulation({humans,mapId});
+  for (const {id:mapId,variants} of remaining) for (const {id:variant} of variants) for (const humans of [['OPS-0','OPS-1'],['OPS-0','MRC-1']]) {
+    const sim=createFrimasSimulation({humans,mapId,variant});
+    assert.equal(sim.state.objective.kind,variant);
     assert.equal(sim.mapId,mapId);
     for (let tick=0;tick<420;tick++) sim.step();
     assert.equal(sim.tick,420);
