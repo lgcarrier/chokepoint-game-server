@@ -2,7 +2,7 @@
 
 **[Play solo](https://chokepoint.aidaredevils.chatgpt.site/)** · **[Play multiplayer](https://chokepoint-multiplayer.aidaredevils.chatgpt.site/)** · [Player manual](https://github.com/lgcarrier/chokepoint-game/blob/main/docs/player-manual.md)
 
-Host a private game of Bomb Defusal or Hostage Rescue in your browser or on a Node.js server. Choose **Frimas**, **Gorge**, **Line 42**, **Spillway**, **Ruelle**, **Ferry**, **Béton** or **Sugar Shack**.
+Host a private game of Bomb Defusal or Hostage Rescue in your browser or on a Node.js server. Choose **Frimas**, **Gorge**, **Line 42**, **Spillway**, **Ruelle**, **Ferry**, **Béton**, **Sugar Shack**, **Abyss** or **Yokocho**.
 
 | Host | Who can play | How to start |
 |---|---|---|
@@ -37,6 +37,8 @@ Open [Private matches](http://127.0.0.1:8769/) in Chrome. Choose a map, a missio
 ### Hostage Rescue
 
 Choose **Hostage Rescue** to see maps with a rescue layout in the matching game build. Existing links default to Bomb Defusal. On local servers, [Frimas co-op](http://127.0.0.1:8769/coop?variant=hostage) and [Sugar Shack co-op](http://127.0.0.1:8769/coop?map=sugar-shack&variant=hostage) open separate rooms from Defusal.
+
+On [Abyss](http://127.0.0.1:8769/coop?map=abyss&variant=hostage), escort the lab and restaurant staff to the ticket atrium. On [Yokocho](http://127.0.0.1:8769/coop?map=yokocho&variant=hostage), bring two people from the arcade and two from the karaoke hall to the south taxi stand.
 
 On **Frimas**, escort two people from the Bastion and two from the ballroom to the vans at Le P’tit Grelot. On **Sugar Shack**, escort four people from the dining hall to the vans at the grove entrance. Each room draws its own cast of four per round from ten regulars and a rare guest. Players, spectators and returning teammates share the same draw.
 
@@ -178,7 +180,7 @@ The match server reads the build ID from `dist/engine/start.js` when it starts. 
 
 All clients use the same-origin `/socket` endpoint. Every successful admission returns a welcome with the seat, mode, 60 Hz tick rate and a fresh reconnect credential. An active connection cannot be displaced. A transient `seatBusy` reply lets the browser retry while an old socket is timing out.
 
-Every welcome includes `mapId`. Omitting `mapId` on admission selects Frimas (`frontenac`). On other maps the client sends the same `mapId` (`gorge`, `line42`, `spillway`, `ruelle`, `ferry`, `beton` or `sugar-shack`) on create, join, watch, resume and HTTPS guest admission. Invitations carry the public map ID before the fragment, for example `/invite/coop/<room>?map=gorge#<secret>`. A different map cannot claim the seat.
+Every welcome includes `mapId`. Omitting `mapId` on admission selects Frimas (`frontenac`). On other maps the client sends the same `mapId` (`gorge`, `line42`, `spillway`, `ruelle`, `ferry`, `beton`, `sugar-shack`, `abyss` or `yokocho`) on create, join, watch, resume and HTTPS guest admission. Invitations carry the public map ID before the fragment, for example `/invite/coop/<room>?map=gorge#<secret>`. A different map cannot claim the seat.
 
 The table omits the two version fields on opening messages. For limited visibility use `"mode":"versus","fairPlay":true` when creating the room.
 

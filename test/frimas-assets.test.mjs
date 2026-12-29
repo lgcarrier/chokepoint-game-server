@@ -41,12 +41,12 @@ test('Multiplayer guest can stream equipment, movement, loading art and both aud
   for (const path of [
     '/chokepoint.html','/assets/launcher/loading/c_squadron.webp','/assets/launcher/loading/free_rifles-c4.webp',
     '/assets/launcher/loading/gi_7.webp','/assets/launcher/loading/navtac.webp','/assets/launcher/loading/rain.webp',
-    ...['red_cell','jackal_crew','free_rifles','janitor','brother_matteo','quebec_guide']
+    ...['red_cell','jackal_crew','free_rifles','janitor','brother_matteo','quebec_guide','field_biologist','dr_nakamura']
       .map(id=>'/assets/launcher/loading/'+id+'.webp'),
     '/assets/launcher/loading/red_cell-c4.webp','/assets/launcher/loading/jackal_crew-c4.webp',
     ...MULTIPLAYER_MAPS.map(id=>'/assets/launcher/vintage-maps/'+id+'.jpg'),
-    '/assets/launcher/loading/embers.webp','/assets/launcher/loading/snow.webp',
-    ...['cloister','isotope','nightshift','rig09','switchback'].map(id=>'/assets/launcher/loading/decks/'+id+'.webp'),
+    '/assets/launcher/loading/embers.webp','/assets/launcher/loading/snow.webp','/assets/launcher/loading/bubbles.webp',
+    ...['abyss','cloister','isotope','nightshift','rig09','switchback','yokocho'].map(id=>'/assets/launcher/loading/decks/'+id+'.webp'),
     '/assets/hud/items/killfeed_atlas@2x_hl.png','/assets/vintage/ui/c4-overlay-led.png','/assets/vintage/ui/operator-lineup.png',
     '/assets/vintage/roster/gi_7-rh_45_covert_suppressed.webp','/assets/vintage/roster/mr_whiskers.json',
     '/assets/vintage/roster/navtac-stun_grenade.motion.json','/assets/vintage/equipment/red_cell/c4.webp',

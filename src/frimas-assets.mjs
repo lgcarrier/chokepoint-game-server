@@ -58,6 +58,10 @@ scripts('/maps/official',`
   dry-dock/drydock-placements rig09/rig09-detail rig09/rig09-materials
   switchback/switchback-layout switchback/switchback-manor worlds
 `);
+scripts('/maps/official/abyss',`
+  art exhibits forest gallery gameplay interiors layout lighting machinery mosaic ocean pipework
+  plant polyps scene
+`);
 scripts('/maps/official/beton',`
   aggregate art audio borders court duplex finishes gallery gameplay garden habitat horizon
   layout parking props riverboat rounds scene signs skylights
@@ -75,9 +79,14 @@ scripts('/maps/official/gorge',`
   art ceramics crossings environment finishes gameplay landscape layout masonry municipal props
   river rounds scene village
 `);
+scripts('/maps/official/kowloon',`
+  kowloon-art kowloon-buildings kowloon-district kowloon-environment kowloon-interiors
+  kowloon-materials kowloon-neon kowloon-props
+`);
 scripts('/maps/official/line42',`
   art audio concourse finishes gameplay graphics layout platform rounds scene street wayfinding
 `);
+scripts('/maps/official/marquee','marquee-decor');
 scripts('/maps/official/ruelle',`
   art depanneur finishes foliage gameplay interiors joinery layout lighting murals plateau
   rounds scene street-print street
@@ -89,6 +98,10 @@ scripts('/maps/official/spillway',`
 scripts('/maps/official/sugar-shack',`
   art boilers cellar deposits dining environment finishes fleet gameplay landscape layout props
   scene sugar-prints thaw timber-graphics timber-roofs timber vehicles woodland
+`);
+scripts('/maps/official/yokocho',`
+  district festival fixtures gameplay layout rounds scene shopfronts shrine street-print streets
+  transit venue-graphics venue-surfaces venues wayfinding
 `);
 scripts('/maps/shared',`
   bastion-sea chasm-environment common sandstone-palms
@@ -110,6 +123,8 @@ allow('/assets/launcher',`
   reticle.svg backgrounds/frimas.webp vintage-maps/frontenac.jpg loading/frimas.webp loading/snow.webp
   vintage-maps/gorge.jpg vintage-maps/line42.jpg vintage-maps/spillway.jpg
   vintage-maps/beton.jpg vintage-maps/ferry.jpg vintage-maps/ruelle.jpg vintage-maps/sugar-shack.jpg
+  vintage-maps/abyss.jpg vintage-maps/yokocho.jpg loading/decks/abyss.webp loading/decks/yokocho.webp
+  loading/field_biologist.webp loading/dr_nakamura.webp loading/bubbles.webp
   loading/decks/rig09.webp loading/decks/switchback.webp loading/embers.webp
   loading/decks/cloister.webp loading/decks/nightshift.webp loading/decks/isotope.webp loading/rain.webp
   loading/c_squadron.webp loading/free_rifles-c4.webp loading/gi_7.webp loading/navtac.webp
