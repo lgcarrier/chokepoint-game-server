@@ -174,6 +174,9 @@ export function createRoom(mode,{mapId='frontenac',variant='defusal',lobby,reser
     if (!format) assignTeams(lobby.team ?? 'OPS');
   }
   let status='waiting', deadline, observer;
+  // Keep the same cast across team changes, reconnects and spectators.
+  // Only maps with a dedicated rescue pool use this draw. Gameplay keeps its fixed seed.
+  const hostageSeed=variant==='hostage' ? Math.floor(Math.random()*0x100000000) : undefined;
   let match=1, startsAt, seconds=0;
   let waitingUntil,stepNow,expiredAssets=false;
   const covered=new Set();
@@ -196,7 +199,7 @@ export function createRoom(mode,{mapId='frontenac',variant='defusal',lobby,reser
     // Keep the full starting budget for people arriving during setup.
     // Actual bot substitutes buy at tick zero when the match starts.
     const humans=seats.filter(s=>!format || setup || s.client).map(s=>s.id);
-    game=createFrimasSimulation({mapId,variant,seed,humans,teamSizes,maxRewindTicks:MAX_REWIND_TICKS,onEquipment:journal.onEquipment});
+    game=createFrimasSimulation({mapId,variant,seed,hostageSeed,humans,teamSizes,maxRewindTicks:MAX_REWIND_TICKS,onEquipment:journal.onEquipment});
     if (!game.movementState || !MAX_REWIND_TICKS) throw Error('Rebuild chokepoint-game with Phase 4 support');
     if (format && setup) for (const s of seats) if (s.index!==0) game.setController(s.id,'bot');
     journal.drain(game);

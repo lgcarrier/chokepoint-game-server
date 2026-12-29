@@ -68,6 +68,7 @@ const player=(state,seat)=>state.players.find(p=>p.id===seat);
 const resume=({room,token})=>({type:'resume',room,token});
 const claim=({room,invite})=>({type:'join',room,invite});
 const create=mode=>({type:'create',mode});
+const quebecRescueMaps=['frontenac','sugar-shack'];
 
 test('map choice survives host, guest and spectator redirects',async t=>{
   const {url}=await fixture(t);
@@ -76,7 +77,7 @@ test('map choice survives host, guest and spectator redirects',async t=>{
   const options=Array.from(lobby.split('</select>')[0].matchAll(/<option value="([^"]+)"/g),m=>m[1]);
   assert.deepEqual(options,MULTIPLAYER_MAPS);
   assert.ok(lobby.includes('data-rescue="'+RESCUE_MAPS.join(' ')+'"'));
-  assert.ok(RESCUE_MAPS.includes('sugar-shack'));
+  for (const mapId of quebecRescueMaps) assert.ok(RESCUE_MAPS.includes(mapId),mapId);
   for (const mapId of MULTIPLAYER_MAPS) {
     for (const path of ['/private/coop','/invite/versus/'+room,'/watch/coop/'+room,'/versus']) {
       const response=await fetch(url+path+'?map='+mapId+'&variant=hostage',{redirect:'manual'});
@@ -463,35 +464,45 @@ test('voluntary exit frees only the departing seat and permits immediate replace
   });
 
 
-test('Rescue rooms bind players, spectators and reconnects to the chosen mission',{timeout:30000},async t=>{
-  const {join,deny}=await fixture(t);
-  const mapId='sugar-shack', mission={mapId,variant:'hostage'};
-  for (const variant of ['vip','unknown',null,[],1])
-    await deny({...create('coop'),mapId,variant},'invalidJoin');
-  const host=await join({...create('coop'),...mission});
-  assert.equal(host.hello.variant,'hostage');
-  await deny({...claim(host.hello),mapId},'invalidInvite');
-  const guest=await join({...claim(host.hello),...mission});
-  const packet=await guest.state(s=>s.tick>0);
-  assert.equal(packet.objective.kind,'hostage');
-  assert.equal(packet.objective.hostages.length,4);
-  for (const h of packet.objective.hostages) {
-    assert.ok(h.skin && h.hostagePose && h.position && h.health>0);
-    assert.equal(h.fear,null);
-    assert.equal(h.leader,null);
-  }
-  host.send({type:'inviteSpectator'});
-  const {invite}=await host.read('spectator');
-  const watch={type:'watch',room:host.hello.room,invite,mapId};
-  await deny(watch,'invalidInvite');
-  const viewer=await join({...watch,...mission});
-  assert.equal((await viewer.state()).objective.hostages.length,4);
-  await guest.close();
-  await deny({...resume(guest.hello),mapId},'invalidToken');
-  const back=await join({...resume(guest.hello),...mission});
-  assert.equal(back.hello.seat,guest.hello.seat);
-  assert.equal((await back.state()).objective.kind,'hostage');
-});
+for (const mapId of quebecRescueMaps)
+  test(mapId+' binds players, spectators and reconnects to the same rescue cast',{timeout:30000},async t=>{
+    const {join,deny}=await fixture(t);
+    const mission={mapId,variant:'hostage'};
+    for (const variant of ['vip','unknown',null,[],1])
+      await deny({...create('coop'),mapId,variant},'invalidJoin');
+    const host=await join({...create('coop'),...mission});
+    assert.equal(host.hello.variant,'hostage');
+    const {castSeed,hostages}=(await host.state()).objective;
+    assert.equal(castSeed,castSeed>>>0);
+    assert.equal(hostages.length,4);
+    assert.equal(new Set(hostages.map(h=>h.skin)).size,4);
+    const roster=actors=>actors.map(({id,skin})=>[id,skin]);
+    function checkCast({objective}) {
+      assert.equal(objective.kind,'hostage');
+      assert.equal(objective.castSeed,castSeed);
+      assert.deepEqual(roster(objective.hostages),roster(hostages));
+    }
+    await deny({...claim(host.hello),mapId},'invalidInvite');
+    const guest=await join({...claim(host.hello),...mission});
+    const packet=await guest.state(s=>s.tick>0);
+    checkCast(packet);
+    for (const h of packet.objective.hostages) {
+      assert.ok(h.skin && h.hostagePose && h.position && h.health>0);
+      assert.equal(h.fear,null);
+      assert.equal(h.leader,null);
+    }
+    host.send({type:'inviteSpectator'});
+    const {invite}=await host.read('spectator');
+    const watch={type:'watch',room:host.hello.room,invite,mapId};
+    await deny(watch,'invalidInvite');
+    const viewer=await join({...watch,...mission});
+    checkCast(await viewer.state());
+    await guest.close();
+    await deny({...resume(guest.hello),mapId},'invalidToken');
+    const back=await join({...resume(guest.hello),...mission});
+    assert.equal(back.hello.seat,guest.hello.seat);
+    checkCast(await back.state());
+  });
 
 test('Co-op clients on one map with different objectives get separate rooms',{timeout:15000},async t=>{
   const {join}=await fixture(t);

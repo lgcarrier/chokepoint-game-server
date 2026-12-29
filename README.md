@@ -36,11 +36,13 @@ Open [Private matches](http://127.0.0.1:8769/) in Chrome. Choose a map, a missio
 
 ### Hostage Rescue
 
-Choose **Hostage Rescue** to see maps with a rescue layout in the matching game build. Existing links default to Bomb Defusal. On local servers, a direct match URL such as [Sugar Shack co-op](http://127.0.0.1:8769/coop?map=sugar-shack&variant=hostage) starts a separate room from Defusal on the same map.
+Choose **Hostage Rescue** to see maps with a rescue layout in the matching game build. Existing links default to Bomb Defusal. On local servers, [Frimas co-op](http://127.0.0.1:8769/coop?variant=hostage) and [Sugar Shack co-op](http://127.0.0.1:8769/coop?map=sugar-shack&variant=hostage) open separate rooms from Defusal.
+
+On **Frimas**, escort two people from the Bastion and two from the ballroom to the vans at Le P’tit Grelot. On **Sugar Shack**, escort four people from the dining hall to the vans at the grove entrance. Each room draws its own cast of four per round from ten regulars and a rare guest. Players, spectators and returning teammates share the same draw.
 
 Spec-Ops hold **E** for 0.6 seconds to escort a hostage. Under fire, stay close while they take cover. If they lose sight of you for three seconds more than six metres away, look for **H!** and hold **E** again to reassure them. A teammate or bot can recover the group. The host applies the [same rules as Solo](https://github.com/lgcarrier/chokepoint-game/blob/main/docs/hostage-rescue.md).
 
-Run `node tools/rescue.mjs` to check the lobby and two Chrome clients against a local match. The server and browser worker both read the built game catalog.
+Run `npm run test:rescue` to check the lobby and compare the host’s cast with the sprites drawn by two Chrome clients on both maps. The server and browser worker both read the built game catalog.
 
 ### Choosing visibility
 

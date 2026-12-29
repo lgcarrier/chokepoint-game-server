@@ -92,6 +92,14 @@ try {
         const guest=open(id+'-guest','guest',{...join,...mission});
         await wait(()=>guest.welcome && guest.state,'rescue guest '+mapId);
         check(guest.welcome.variant==='hostage' && guest.state.objective.hostages.length>=2,'rescue roster '+mapId);
+        if (mapId==='frontenac' || mapId==='sugar-shack') {
+          const {castSeed,hostages}=host.state.objective;
+          const remote=guest.state.objective;
+          check(castSeed===(castSeed>>>0) && remote.castSeed===castSeed,'shared cast seed '+mapId);
+          check(hostages.length===4 && new Set(hostages.map(h=>h.skin)).size===4,'distinct civilians '+mapId);
+          check(remote.hostages.length===hostages.length && hostages.every(({id,skin},i)=>
+            skin && remote.hostages[i].id===id && remote.hostages[i].skin===skin),'shared rescue cast '+mapId);
+        }
         send(id,{type:'cancel'});
         await wait(()=>host.transportClosed && guest.transportClosed,'close rescue '+mapId);
       }

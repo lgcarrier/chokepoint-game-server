@@ -20,6 +20,7 @@
     "test:hud": "node tools/hud.mjs",
     "test:spectate": "node tools/spectate.mjs",
     "test:browser": "node tools/browser.mjs",
+    "test:rescue": "node tools/rescue.mjs",
     "test:private": "node tools/private.mjs",
     "test:private:tls": "node tools/private-tls.mjs",
     "test:latency": "node tools/latency.mjs",
