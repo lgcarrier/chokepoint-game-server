@@ -114,6 +114,8 @@ allow('/assets/launcher',`
   loading/decks/cloister.webp loading/decks/nightshift.webp loading/decks/isotope.webp loading/rain.webp
   loading/c_squadron.webp loading/free_rifles-c4.webp loading/gi_7.webp loading/navtac.webp
   loading/red_cell-c4.webp loading/jackal_crew-c4.webp
+  loading/red_cell.webp loading/jackal_crew.webp loading/free_rifles.webp
+  loading/janitor.webp loading/brother_matteo.webp loading/quebec_guide.webp
 `);
 allow('/assets/hud','symbols.svg');
 allow('/assets/hud/items',`

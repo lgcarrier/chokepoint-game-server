@@ -41,6 +41,8 @@ test('Multiplayer guest can stream equipment, movement, loading art and both aud
   for (const path of [
     '/chokepoint.html','/assets/launcher/loading/c_squadron.webp','/assets/launcher/loading/free_rifles-c4.webp',
     '/assets/launcher/loading/gi_7.webp','/assets/launcher/loading/navtac.webp','/assets/launcher/loading/rain.webp',
+    ...['red_cell','jackal_crew','free_rifles','janitor','brother_matteo','quebec_guide']
+      .map(id=>'/assets/launcher/loading/'+id+'.webp'),
     '/assets/launcher/loading/red_cell-c4.webp','/assets/launcher/loading/jackal_crew-c4.webp',
     ...MULTIPLAYER_MAPS.map(id=>'/assets/launcher/vintage-maps/'+id+'.jpg'),
     '/assets/launcher/loading/embers.webp','/assets/launcher/loading/snow.webp',
