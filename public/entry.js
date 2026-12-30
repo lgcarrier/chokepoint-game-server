@@ -33,10 +33,8 @@
       language.lang=fr ? 'en' : 'fr-CA';
       byId('toggle').textContent=t('Français','English');
       byId('invitation').textContent=label;
-      byId('map').textContent=({frontenac:'Frimas',gorge:'Gorge',
-        line42:t('Line 42','Ligne 42'),spillway:t('Spillway','Déversoir'),
-        ruelle:'Ruelle',ferry:'Ferry',beton:'Béton','sugar-shack':t('Sugar Shack','Cabane à sucre'),
-        abyss:'Abyss',yokocho:'Yokocho'})[mapId];
+      const map=byId('map');
+      map.textContent=t(map.dataset.en,map.dataset.fr);
       byId('mission').textContent=variant==='hostage' ? t('Hostage Rescue','Sauvetage d’otages') : t('Bomb defusal','Désamorçage');
       byId('teams').textContent=t('5v5','5 contre 5');
       byId('mode').textContent=!mode ? '' : mode==='coop' ?

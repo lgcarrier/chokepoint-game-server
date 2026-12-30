@@ -55,9 +55,12 @@ async function localProxy() {
     '--host-resolver-rules=MAP '+name+' 127.0.0.1, EXCLUDE 127.0.0.1, MAP * ~NOTFOUND']};
 }
 
-async function play({host,guestOrigin},mode,mapId) {
+async function play({host,guestOrigin},mode,mapId,variant) {
   const pages=[],addresses=new Set(),secrets=new Set();
-  const search=mapId==='frontenac' ? '' : '?map='+mapId;
+  const params=new URLSearchParams();
+  if (mapId!=='frontenac') params.set('map',mapId);
+  if (variant!=='defusal') params.set('variant',variant);
+  const search=params.size ? '?'+params : '';
   const options={waitUntil:'domcontentloaded'};
   const seat=mode==='coop' ? 'OPS-1' : 'MRC-1';
   let cancelled=false,owner;
@@ -148,7 +151,7 @@ async function play({host,guestOrigin},mode,mapId) {
     ]);
     const body=reply.request().postDataJSON();
     check(body.room===link.pathname.split('/').at(-1) && body.mode===mode && body.invite===link.hash.slice(1));
-    check(body.mapId===mapId);
+    check(body.mapId===mapId && body.variant===variant);
     return reply.status();
   }
 
@@ -169,6 +172,7 @@ async function play({host,guestOrigin},mode,mapId) {
     phase('create on loopback');
     owner=await open(host);
     await owner.page.goto(host+'/',options);
+    await owner.page.locator('#variant').selectOption(variant);
     await owner.page.locator('#map').selectOption(mapId);
     await owner.page.locator('label[for='+mode+']').click();
     await owner.page.locator('#create-match').click();
@@ -330,10 +334,11 @@ async function play({host,guestOrigin},mode,mapId) {
 }
 
 try {
-  const {values:{mode,live,map}}=parseArgs({options:{
+  const {values:{mode,live,map,variant}}=parseArgs({options:{
+    variant:{type:'string',default:'defusal'},
     live:{type:'string'},mode:{type:'string'},map:{type:'string',default:'frontenac'},
   }});
-  check(/^[a-z0-9-]+$/.test(map));
+  check(/^[a-z0-9-]+$/.test(map) && ['defusal','hostage'].includes(variant));
   check(mode===undefined || mode==='coop' || mode==='versus');
   if (live!==undefined) check(/^http:\/\/127\.0\.0\.1:\d{1,5}\/?$/.test(live));
   stage='local guest proxy';
@@ -343,7 +348,7 @@ try {
     ...(process.env.CHROME_EXECUTABLE ? {executablePath:process.env.CHROME_EXECUTABLE} : {channel:process.env.CHROME_CHANNEL || 'chrome'}),
     args:config.args,
   });
-  for (const selected of mode?[mode]:live?['coop']:['coop','versus']) await play(config,selected,map);
+  for (const selected of mode?[mode]:live?['coop']:['coop','versus']) await play(config,selected,map,variant);
 } catch (error) {
   // Browser errors, including navigation timeouts, can contain a full URL.
   const line=error.stack?.match(/internet\.mjs:\d+:\d+/)?.[0] || 'browser';

@@ -47,8 +47,9 @@ function connect(socket,rooms,privateRooms,privateOnly,guest) {
     delete packet.protocol;
     delete packet.build;
     if (guest) {
+      const {mapId='frontenac',variant='defusal'}=packet;
       if (packet.type!=='guest' || packet.room!==guest.room ||
-          (packet.mapId===undefined ? 'frontenac' : packet.mapId)!==guest.mapId || (packet.variant ?? 'defusal')!==guest.variant ||
+          mapId!==guest.mapId || variant!==guest.variant ||
           Object.keys(packet).some(k=>!['type','room','mapId','variant'].includes(k)))
         return reject('invalidJoin',true);
       const result=privateRooms.connectGuest(client,guest);

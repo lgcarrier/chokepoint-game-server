@@ -1,4 +1,4 @@
-import {gameBuild,protocol,MULTIPLAYER_MAPS,RESCUE_MAPS} from '../src/game.mjs';
+import {gameBuild,protocol,MULTIPLAYER_MAPS,DEFUSAL_MAPS,RESCUE_MAPS} from '../src/game.mjs';
 import assert from 'node:assert/strict';
 import {on,once} from 'node:events';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -68,14 +68,19 @@ const player=(state,seat)=>state.players.find(p=>p.id===seat);
 const resume=({room,token})=>({type:'resume',room,token});
 const claim=({room,invite})=>({type:'join',room,invite});
 const create=mode=>({type:'create',mode});
-const rescueCounts={frontenac:4,'sugar-shack':4,abyss:2,yokocho:4};
+const rescueCounts={frontenac:4,'sugar-shack':4,abyss:2,yokocho:4,caldera:2,aurora:2,monsoon:2,medina:2};
 
 test('map choice survives host, guest and spectator redirects',async t=>{
   const {url}=await fixture(t);
   const room=crypto.randomUUID();
   const lobby=await (await fetch(url+'/')).text();
-  const options=Array.from(lobby.split('</select>')[0].matchAll(/<option value="([^"]+)"/g),m=>m[1]);
+  const mapSelect=lobby.match(/<select id="map"[^>]*>([\s\S]*?)<\/select>/)[1];
+  const options=Array.from(mapSelect.matchAll(/<option value="([^"]+)"/g),m=>m[1]);
   assert.deepEqual(options,MULTIPLAYER_MAPS);
+  assert.equal(DEFUSAL_MAPS.length,30);
+  assert.equal(RESCUE_MAPS.length,25);
+  assert.match(lobby,/<option value="canopy" data-fr="Canopée">Canopy<\/option>/);
+  assert.ok(lobby.includes('data-defusal="'+DEFUSAL_MAPS.join(' ')+'"'));
   assert.ok(lobby.includes('data-rescue="'+RESCUE_MAPS.join(' ')+'"'));
   for (const mapId of Object.keys(rescueCounts)) assert.ok(RESCUE_MAPS.includes(mapId),mapId);
   for (const mapId of MULTIPLAYER_MAPS) {
@@ -90,17 +95,26 @@ test('map choice survives host, guest and spectator redirects',async t=>{
   for (const mapId of MULTIPLAYER_MAPS) {
     for (const path of ['/private/versus','/invite/versus/'+room,'/watch/versus/'+room,'/coop']) {
       const response=await fetch(url+path+'?map='+mapId+'&lang=fr',{redirect:'manual'});
+      if (!DEFUSAL_MAPS.includes(mapId)) { assert.equal(response.status,400); continue; }
       assert.equal(response.status,302);
       const params=new URL(response.headers.get('location'),url).searchParams;
       assert.equal(params.get('map'),mapId);
       assert.equal(params.get('variant'),'defusal');
     }
   }
-  assert.equal((await fetch(url+'/private/coop?map=unknown',{redirect:'manual'})).status,400);
+  for (const query of ['map=unknown','map=marquee','map=marquee&variant=defusal','map=chasm&variant=hostage',
+    'map=frontenac&variant=vip','map=proving-grounds&variant=practice','map=kowloon&variant=kowloon_catwalk_watch']) {
+    for (const route of ['/private/coop?', '/chokepoint.html?localMatch=versus&'])
+      assert.equal((await fetch(url+route+query,{redirect:'manual'})).status,400,route+query);
+  }
 });
 
 test('admission rejects unknown maps and keeps shared rooms separate by map', {timeout:15000},async t=>{
   const {join,deny}=await fixture(t);
+  for (const mission of [{mapId:'marquee'},{mapId:'chasm',variant:'hostage'},{mapId:'proving-grounds',variant:'practice'}]) {
+    await deny({...create('coop'),...mission},'invalidJoin');
+    await deny({type:'join',mode:'versus',...mission},'invalidJoin');
+  }
   for (const mapId of ['unknown',null,['gorge'],''])
     await deny({...create('coop'),mapId},'invalidJoin');
   const first=await join({type:'join',mode:'coop'});
@@ -114,7 +128,7 @@ test('admission rejects unknown maps and keeps shared rooms separate by map', {t
 const spawns={
   gorge:[84,8.5,28],line42:[27.85,-8.5,70.5],spillway:[54.5,14,14],
   ruelle:[46,0,12],ferry:[78,7.6,21],beton:[46,7.5,14],'sugar-shack':[45,0,13],
-  abyss:[45.31,3,6.43],yokocho:[47,0,13],
+  abyss:[45.31,3,6.43],yokocho:[47,0,13],caldera:[45,5,14],aurora:[45.5,2,14],monsoon:[47,2.5,14],medina:[44,2.5,12],
 };
 for (const [mapId,spawn] of Object.entries(spawns))
   test(mapId+' pins player, spectator and reconnect to the same world',{timeout:20000},async t=>{
@@ -474,8 +488,8 @@ for (const [mapId,count] of Object.entries(rescueCounts))
     const host=await join({...create('coop'),...mission});
     assert.equal(host.hello.variant,'hostage');
     const {castSeed,hostages}=(await host.state()).objective;
-    // Yokocho uses the default match seed for its themed roster.
-    if (mapId==='yokocho') assert.equal(castSeed,undefined);
+    // Themed rosters use the match seed directly.
+    if (['yokocho','caldera','aurora','monsoon','medina'].includes(mapId)) assert.equal(castSeed,undefined);
     else assert.equal(castSeed,castSeed>>>0);
     assert.equal(hostages.length,count);
     assert.equal(new Set(hostages.map(h=>h.skin)).size,count);

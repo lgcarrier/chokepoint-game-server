@@ -78,6 +78,22 @@ test('HTTPS admission binds the selected map to the invitation, page and socket'
   assert.equal((await dial(cookie,{...join,mapId})).hello.mapId,mapId);
 });
 
+test('HTTPS guest admission respects rescue-only and defusal-only layouts',{timeout:20000},async t=>{
+  const mapId='marquee',variant='hostage';
+  const {get,admit,dial,join,ticket}=await setup(t,undefined,mapId,variant);
+  const path='/invite/coop/'+ticket.room+'?map=';
+  assert.equal((await get(path+'marquee')).status,403);
+  assert.equal((await get(path+'chasm&variant=hostage')).status,403);
+  assert.match((await get(path+'chasm')).text,/data-en="Chasm" data-fr="Gouffre"/);
+  assert.match((await get(path+'marquee&variant=hostage')).text,/data-en="Marquee"/);
+  assert.equal((await admit({...ticket,mapId})).status,400);
+  assert.equal((await admit({...ticket,mapId:'chasm',variant})).status,400);
+  const accepted=await admit({...ticket,mapId,variant});
+  const cookie=session(accepted);
+  assert.equal((await get(JSON.parse(accepted.text).location,cookie)).status,200);
+  assert.equal((await dial(cookie,{...join,mapId,variant})).hello.variant,variant);
+});
+
 test('An HTTPS Rescue invite, guest page and seat share the same objective',{timeout:20000},async t=>{
   const mapId='sugar-shack',variant='hostage';
   const {get,admit,dial,join,ticket}=await setup(t,undefined,mapId,variant);

@@ -1,6 +1,6 @@
 # Chokepoint browser host
 
-The private multiplayer Site uses this mode for games between friends. The host runs the official Bomb Defusal or Hostage Rescue simulation and the server's private room logic inside a dedicated Web Worker. Players can choose Frimas, Gorge, Line 42, Spillway, Ruelle, Ferry, Béton, Sugar Shack, Abyss or Yokocho. Each match has its own worker. The host can inspect or change its local execution, including any hidden game state. Use the separate Node service for a match that must survive a host tab closing, device sleep or browser throttling.
+The private multiplayer Site uses this mode for games between friends. The host runs the official Bomb Defusal or Hostage Rescue simulation and the server's private room logic inside a dedicated Web Worker. The [31 official combat maps](../README.md) offer 30 Bomb Defusal layouts and 25 Hostage Rescue layouts. Marquee requires Hostage Rescue. The worker checks every room request against the same map and mission list as the simulation. Each match has its own worker. The host can inspect or change its local execution, including any hidden game state. Use the separate Node service for a match that must survive a host tab closing, device sleep or browser throttling.
 
 ## Co-op and versus presets
 

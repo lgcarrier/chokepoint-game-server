@@ -3,13 +3,23 @@ import { createReadStream } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dist, modes, seed, gameBuild, protocol, RESCUE_MAPS } from './game.mjs';
+import { dist, modes, seed, gameBuild, protocol, multiplayerMaps, DEFUSAL_MAPS, RESCUE_MAPS } from './game.mjs';
 
 const assets = fileURLToPath(new URL('../public',import.meta.url));
 const clientFiles = new Set(['/local/match-menu.js','/local/match-options.js','/local/client.js','/local/connection.js','/local/client.css','/local/view.js','/local/observer.js','/local/reconciliation.js','/local/private.js','/local/private.css','/local/lobby.js','/local/lobby.css']);
 const types = {'.js':'text/javascript','.json':'application/json','.html':'text/html','.css':'text/css',
   '.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml',
   '.ogg':'audio/ogg','.wav':'audio/wav','.mp3':'audio/mpeg','.woff2':'font/woff2','.woff':'font/woff'};
+
+const escapeHTML=value=>value.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const names=new Map(multiplayerMaps.map(({id,names})=>[id,{en:escapeHTML(names.en),fr:escapeHTML(names.fr)}]));
+const mapOptions=Array.from(names,([id,{en,fr}])=>
+  '<option value="'+escapeHTML(id)+'" data-fr="'+fr+'">'+en+'</option>').join('\n        ');
+
+export function invitationMap(id) {
+  const {en,fr}=names.get(id);
+  return '<strong id="map" data-en="'+en+'" data-fr="'+fr+'">'+en+'</strong>';
+}
 
 export function matchURL(mode,access,room,lang,mapId='frontenac',variant='defusal') {
   const params = new URLSearchParams({map:mapId,variant,localMatch:mode,seed,dbg:1,
@@ -36,7 +46,8 @@ export async function serve(req,res,{privateOnly=false,guestOrigin,remoteGuest=f
     const join=/^\/(invite|watch)\/(coop|versus)\/([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(path);
     const mapId=url.searchParams.get('map') ?? 'frontenac';
     const variant=url.searchParams.get('variant') ?? 'defusal';
-    if ((create || join || modes.has(mode)) && !supportsMission(mapId,variant)) return send(400);
+    const match=path==='/chokepoint.html' && modes.has(url.searchParams.get('localMatch'));
+    if ((create || join || modes.has(mode) || match) && !supportsMission(mapId,variant)) return send(400);
     if (create || join) {
       const access=create ? 'host' : join[1]==='watch' ? 'watch' : 'join';
       const location=matchURL(create?.[1] ?? join[2],access,join?.[3],url.searchParams.get('lang'),mapId,variant);
@@ -66,11 +77,11 @@ export async function serve(req,res,{privateOnly=false,guestOrigin,remoteGuest=f
     const internet=guestOrigin ? '<meta name="chokepoint-invitations" content="'+guestOrigin+'">' : '';
     const version='<meta name="chokepoint-network" content="'+protocol+'-'+gameBuild+'">';
     if (lobby) {
-      const html=(await readFile(file,'utf8')).replace('id="variant"',
-        'id="variant" data-rescue="'+RESCUE_MAPS.join(' ')+'"');
+      const html=(await readFile(file,'utf8')).replace('<!-- map options -->',()=>mapOptions)
+        .replace('id="variant"','id="variant" data-defusal="'+DEFUSAL_MAPS.join(' ')+'" data-rescue="'+RESCUE_MAPS.join(' ')+'"');
       return res.end(html.replace('</head>',version+internet+'</head>'));
     }
-    if (path==='/chokepoint.html' && modes.has(url.searchParams.get('localMatch'))) {
+    if (match) {
       const privateMatch=remoteGuest || ['host','join','play','watch'].includes(url.searchParams.get('private'));
       if (privateOnly && !privateMatch) return send(404);
       const page = await readFile(file,'utf8');

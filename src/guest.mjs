@@ -2,8 +2,8 @@ import {supportsMission} from './missions.mjs';
 import {readFileSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
-import {serve,matchURL} from './http.mjs';
-import {MULTIPLAYER_MAPS,RESCUE_MAPS} from './game.mjs';
+import {serve,matchURL,invitationMap} from './http.mjs';
+import {DEFUSAL_MAPS,RESCUE_MAPS} from './game.mjs';
 import {isFrimasAsset} from './frimas-assets.mjs';
 
 const cookie='__Host-frimas';
@@ -44,7 +44,7 @@ async function admit(req,res,rooms) {
   try { body=JSON.parse(Buffer.concat(chunks).toString()); } catch {}
   if (!body || typeof body!=='object' || typeof body.invite!=='string' || !/^[\w-]{43}$/.test(body.invite) ||
       typeof body.room!=='string' || typeof body.mode!=='string' ||
-      !supportsMission(body.mapId ?? 'frontenac',body.variant) ||
+      !supportsMission(body.mapId===undefined ? 'frontenac' : body.mapId,body.variant) ||
       ('spectator' in body && body.spectator!==true) ||
       Object.keys(body).some(k=>!['invite','room','mode','mapId','variant','spectator'].includes(k)))
     return res.writeHead(400).end();
@@ -86,12 +86,16 @@ export async function guestServer({origin,rooms,upgrade,port=0}) {
     if (req.method!=='GET' && req.method!=='HEAD') return res.writeHead(405).end();
     const route=req.url.split('?',1)[0];
     const allowed=invitation.test(route) &&
-      (route===req.url || MULTIPLAYER_MAPS.some(id=>req.url===route+'?map='+id) ||
+      (route===req.url || DEFUSAL_MAPS.some(id=>req.url===route+'?map='+id) ||
        RESCUE_MAPS.some(id=>req.url===route+(id==='frontenac' ? '?' : '?map='+id+'&')+'variant=hostage'));
     const page=allowed ? entry.get('/entry.html') :
       ['/entry.js','/entry.css'].includes(req.url) && entry.get(req.url);
     if (page) {
       res.setHeader('Content-Type',page.type+'; charset=utf-8');
+      if (allowed) {
+        const id=new URL(req.url,external).searchParams.get('map') ?? 'frontenac';
+        return res.end(page.data.toString().replace('<!-- invitation map -->',()=>invitationMap(id)));
+      }
       return res.end(page.data);
     }
     const grant=authorized(req,rooms);

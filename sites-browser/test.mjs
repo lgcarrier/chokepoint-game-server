@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {chromium} from 'playwright';
 import {buildBrowserHost} from './build.mjs';
-import {MULTIPLAYER_MAPS,RESCUE_MAPS} from '../src/game.mjs';
+import {DEFUSAL_MAPS,RESCUE_MAPS} from '../src/game.mjs';
 
 const {code,gameBuild,protocol}=await buildBrowserHost();
 const http=createServer((req,res)=>{
@@ -68,6 +68,8 @@ try {
     try {
       await wait(()=>ready,'worker readiness');
       await deny('intruder','guest',{type:'create',mode:'coop'},'forbidden');
+      await deny('no-bomb','host',{type:'create',mode:'coop',mapId:'marquee'},'invalidJoin');
+      await deny('no-hostages','host',{type:'create',mode:'coop',mapId:'chasm',variant:'hostage'},'invalidJoin');
       for (const mapId of maps) {
         const host=open(mapId,'host',{type:'create',mode:'versus',mapId,lobby:true,
           format:{ops:1,mrc:1,bots:false}});
@@ -88,7 +90,7 @@ try {
         await wait(()=>host.welcome && host.state,'rescue host '+mapId);
         const {room,invite}=host.welcome;
         const join={type:'join',room,invite,mapId};
-        await deny(id+'-wrong','guest',join,'invalidInvite');
+        await deny(id+'-wrong','guest',join,mapId==='frontenac' || maps.includes(mapId) ? 'invalidInvite' : 'invalidJoin');
         const guest=open(id+'-guest','guest',{...join,...mission});
         await wait(()=>guest.welcome && guest.state,'rescue guest '+mapId);
         check(guest.welcome.variant==='hostage' && guest.state.objective.hostages.length>=2,'rescue roster '+mapId);
@@ -239,7 +241,7 @@ try {
       check(!captain.hostChecks.rows.length && !viewer.hostChecks,'checks disabled in play');
       return result;
     } finally { worker.terminate(); }
-  },{build:gameBuild,protocol,rescueMaps:RESCUE_MAPS,maps:MULTIPLAYER_MAPS.filter(id=>id!=='frontenac')});
+  },{build:gameBuild,protocol,rescueMaps:RESCUE_MAPS,maps:DEFUSAL_MAPS.filter(id=>id!=='frontenac')});
   console.log('Frimas worker passed co-op, reconnect, spectator, lobby countdown, filtered versus, private host checks, guest input sharing and voluntary exits',summary);
 } finally {
   await browser?.close();

@@ -18,7 +18,7 @@ allow('',`
   gameplay-store.js map-language.js match-rules.js mods.js registry.json
 `);
 allow('/engine',`
-  analytics.js audio.js buy-menu.js defusal.js effects.js game.css gameplay.js identity.js interface.js match.js mouse-look.js performance.js
+  analytics.js audio.js buy-menu.js defusal.js effects.js game.css gameplay.js harbor.js identity.js interface.js match.js mouse-look.js performance.js
   physics.js player.js radar.js radio.js radio-ui.js runtime.js shadows.js spectator.js start.js synthesis.js
   weapon-overlays.css world.js
 `);
@@ -49,22 +49,48 @@ scripts('/maps/community/v2',`
   sand sheltered studio terminal-weather terminal terrain weather
 `);
 
-scripts('/maps/official',`
-  bastion/bastion-layout bayou/bayou-finishes bayou/bayou-materials bayou/bayou-wetlands
-  cloister/cloister-ornaments isotope/isotope-finishes nightshift/nightshift-surfaces whiteout/whiteout-rock
-  basilique/basilique-architecture basilique/basilique-landscape nightshift/nightshift-atrium
-  nightshift/nightshift-offices nightshift/nightshift-operations nocturne/nocturne-houses
-  nocturne/nocturne-interiors nocturne/nocturne-ornaments nocturne/nocturne-surroundings
-  dry-dock/drydock-placements rig09/rig09-detail rig09/rig09-materials
-  switchback/switchback-layout switchback/switchback-manor worlds
-`);
+scripts('/maps/official','worlds');
 scripts('/maps/official/abyss',`
   art exhibits forest gallery gameplay interiors layout lighting machinery mosaic ocean pipework
   plant polyps scene
 `);
+scripts('/maps/official/aurora',`
+  antenna canopies cladding environment expedition finishes floe gameplay icefield instruments interiors
+  layout passage-graphics passages polar-sky rounds scene shell site-fittings station surfaces track-carrier tracks
+`);
+scripts('/maps/official/basilique',`
+  basilique-architecture basilique-landscape basilique-level basilique-round-map scene
+`);
+scripts('/maps/official/bastion',`
+  bastion-art bastion-environment bastion-layout bastion-level bastion-round-map scene
+`);
+scripts('/maps/official/bayou',`
+  bayou-art bayou-banks bayou-ecology bayou-environment bayou-finishes bayou-freight bayou-layout
+  bayou-level bayou-materials bayou-round-map bayou-weather bayou-wetlands bayou-wharf scene
+`);
 scripts('/maps/official/beton',`
   aggregate art audio borders court duplex finishes gallery gameplay garden habitat horizon
   layout parking props riverboat rounds scene signs skylights
+`);
+scripts('/maps/official/caldera',`
+  art cellar chapel coast environment estate finishes gameplay harbor horizon inlay layout
+  masonry mineral rounds scene sea streetwork village vineyards wayfinding
+`);
+scripts('/maps/official/canopy',`
+  canopy-art canopy-environment canopy-jungle canopy-layout canopy-level canopy-materials
+  canopy-relief canopy-round-map canopy-ruins canopy-signal scene
+`);
+scripts('/maps/official/chasm',`
+  chasm-audio chasm-hd-architecture chasm-hd-finishes chasm-layout chasm-level chasm-outbuildings
+  chasm-round-map scene
+`);
+scripts('/maps/official/cloister',`
+  cloister-art cloister-atelier cloister-coast cloister-environment cloister-gardens cloister-layout
+  cloister-level cloister-ornaments cloister-patina cloister-round-map scene
+`);
+scripts('/maps/official/dry-dock',`
+  drydock-architecture drydock-brushes drydock-district drydock-level drydock-materials
+  drydock-placements drydock-props drydock-round-map drydock-terminal scene
 `);
 scripts('/maps/official/ferry',`
   art environment finishes gameplay garage hull layout livery lounge-finish lounge machinery
@@ -79,17 +105,52 @@ scripts('/maps/official/gorge',`
   art ceramics crossings environment finishes gameplay landscape layout masonry municipal props
   river rounds scene village
 `);
+scripts('/maps/official/isotope',`
+  isotope-art isotope-environment isotope-finishes isotope-floodlights isotope-harbor
+  isotope-harbor-lights isotope-layout isotope-level isotope-machinery isotope-materials
+  isotope-round-map isotope-station scene
+`);
 scripts('/maps/official/kowloon',`
   kowloon-art kowloon-buildings kowloon-district kowloon-environment kowloon-interiors
-  kowloon-materials kowloon-neon kowloon-props
+  kowloon-layout kowloon-level kowloon-materials kowloon-neon kowloon-props kowloon-round-map scene
 `);
 scripts('/maps/official/line42',`
   art audio concourse finishes gameplay graphics layout platform rounds scene street wayfinding
 `);
-scripts('/maps/official/marquee','marquee-decor');
+scripts('/maps/official/marquee',`
+  marquee-art marquee-backstage marquee-decor marquee-environment marquee-layout marquee-level
+  marquee-materials marquee-round-map marquee-salon marquee-surfaces scene
+`);
+scripts('/maps/official/medina',`
+  architecture art atelier ceramics district environment finish gameplay inlay layout rounds scene
+  stock surfaces terraces waterworks
+`);
+scripts('/maps/official/monsoon',`
+  art coast deck-details environment finishes fixtures gameplay hotel joinery layout pavilions
+  prints rounds scene structure understory water wayfinding
+`);
+scripts('/maps/official/nightshift',`
+  nightshift-atrium nightshift-audio nightshift-district nightshift-environment nightshift-layout
+  nightshift-level nightshift-materials nightshift-offices nightshift-operations nightshift-port
+  nightshift-round-map nightshift-surfaces nightshift-warehouses scene
+`);
+scripts('/maps/official/nocturne',`
+  nocturne-audio nocturne-cover-bots nocturne-environment nocturne-houses nocturne-interiors
+  nocturne-layout nocturne-level nocturne-ornaments nocturne-round-map nocturne-street-cover
+  nocturne-surroundings nocturne-window-bots scene
+`);
+scripts('/maps/official/rig09',`
+  rig09-art rig09-detail rig09-environment rig09-layout rig09-level rig09-machinery rig09-materials
+  rig09-round-map scene
+`);
 scripts('/maps/official/ruelle',`
   art depanneur finishes foliage gameplay interiors joinery layout lighting murals plateau
   rounds scene street-print street
+`);
+scripts('/maps/official/sandstone',`
+  desert-storm desert-weather sandstone-art sandstone-detail sandstone-environment sandstone-layout
+  sandstone-level sandstone-materials sandstone-props sandstone-rim sandstone-round-map
+  sandstone-scarp sandstone-walls scene
 `);
 scripts('/maps/official/spillway',`
   architecture civil daylight environment finish gameplay hoists landscape layout machinery powerhouse-finish
@@ -99,12 +160,26 @@ scripts('/maps/official/sugar-shack',`
   art boilers cellar deposits dining environment finishes fleet gameplay landscape layout props
   scene sugar-prints thaw timber-graphics timber-roofs timber vehicles woodland
 `);
+scripts('/maps/official/switchback',`
+  procedural-limestone scene switchback-environment switchback-finishes switchback-garden
+  switchback-layout switchback-level switchback-lodge switchback-manor switchback-materials
+  switchback-round-map switchback-service
+`);
+scripts('/maps/official/tarmac',`
+  scene tarmac-aircraft tarmac-art tarmac-detail tarmac-dressing tarmac-environment tarmac-horizon
+  tarmac-layout tarmac-level tarmac-materials tarmac-props tarmac-round-map
+`);
+scripts('/maps/official/whiteout',`
+  ruin-materials scene whiteout-alpine whiteout-environment whiteout-finishes whiteout-layout
+  whiteout-level whiteout-mouths whiteout-props whiteout-rock whiteout-round-map whiteout-terrain
+`);
 scripts('/maps/official/yokocho',`
   district festival fixtures gameplay layout rounds scene shopfronts shrine street-print streets
   transit venue-graphics venue-surfaces venues wayfinding
 `);
 scripts('/maps/shared',`
-  bastion-sea chasm-environment common sandstone-palms
+  bastion-sea chasm-environment chasm-materials chasm-storm chasm-wind common sandstone-palms
+  drydock-environment interior-materials
   basilique-art basilique-atelier basilique-environment basilique-finishes basilique-layout
   basilique-ornaments basilique-winter chasm-art cloister-masonry desert-daylight drydock-finishes industrial-materials
   isotope-storm map-weather-effects marquee-exterior masonry-finishes nightshift-art nocturne-art
@@ -121,9 +196,43 @@ scripts('/vendor/three','three.core.min three.module.min');
 
 allow('/assets/launcher',`
   reticle.svg backgrounds/frimas.webp vintage-maps/frontenac.jpg loading/frimas.webp loading/snow.webp
+  backgrounds/bayou.webp backgrounds/canopy.webp backgrounds/kowloon.webp backgrounds/marquee.webp
+  backgrounds/sandstone.webp backgrounds/tarmac.webp backgrounds/whiteout.webp
+  vintage-maps/basilique.jpg vintage-maps/bastion.jpg vintage-maps/bayou.jpg vintage-maps/canopy.jpg
+  vintage-maps/chasm.jpg vintage-maps/cloister.jpg vintage-maps/dry-dock.jpg vintage-maps/isotope.jpg
+  vintage-maps/kowloon.jpg vintage-maps/marquee.jpg vintage-maps/nightshift.jpg vintage-maps/nocturne.jpg
+  vintage-maps/rig09.jpg vintage-maps/sandstone.jpg vintage-maps/switchback.jpg vintage-maps/tarmac.jpg
+  vintage-maps/whiteout.jpg
+  loading/bayou.webp loading/kowloon.webp loading/sandstone.webp
+  loading/decks/basilique.webp loading/decks/bastion.webp loading/decks/canopy.webp loading/decks/chasm.webp
+  loading/decks/dry-dock.webp loading/decks/marquee.webp loading/decks/nocturne.webp loading/decks/tarmac.webp
+  loading/decks/whiteout.webp
+  loading/posters/basilique.webp loading/posters/bastion.webp loading/posters/chasm.webp
+  loading/posters/cloister.webp loading/posters/dry-dock.webp loading/posters/isotope.webp
+  loading/posters/nightshift.webp loading/posters/nocturne.webp loading/posters/rig09.webp
+  loading/posters/switchback.webp
+  loading/magician.webp loading/professor_hawthorne.webp loading/sleep_deprived_technician.webp
+  loading/tourist_handbag.webp loading/vera_vesper.webp loading/whiskers.webp
+  loading/posters/frontenac-day.webp
+  loading/decks/beton.webp loading/decks/ruelle.webp loading/decks/sugar-shack.webp
+  loading/decks/gorge.webp loading/decks/spillway.webp loading/decks/line42.webp loading/decks/ferry.webp
   vintage-maps/gorge.jpg vintage-maps/line42.jpg vintage-maps/spillway.jpg
   vintage-maps/beton.jpg vintage-maps/ferry.jpg vintage-maps/ruelle.jpg vintage-maps/sugar-shack.jpg
   vintage-maps/abyss.jpg vintage-maps/yokocho.jpg loading/decks/abyss.webp loading/decks/yokocho.webp
+  vintage-maps/aurora.jpg loading/decks/aurora.webp loading/cold_front.webp loading/cold_front-c4.webp
+  loading/posters/aurora.webp loading/posters/aurora-day.webp loading/posters/aurora-heat.webp
+  loading/posters/aurora-overcast.webp loading/posters/aurora-storm.webp loading/posters/aurora-twilight.webp
+  vintage-maps/caldera.jpg loading/decks/caldera.webp loading/caldera-sails.webp loading/marina.webp
+  loading/posters/caldera.webp loading/posters/caldera-heat.webp loading/posters/caldera-rain.webp
+  loading/posters/caldera-night.webp loading/posters/caldera-twilight.webp
+  vintage-maps/medina.jpg loading/decks/medina.webp loading/medina-lantern.webp loading/sonder_9.webp
+  loading/posters/medina.webp loading/posters/medina-heat.webp loading/posters/medina-rain.webp
+  loading/posters/medina-night.webp loading/posters/medina-twilight.webp
+  loading/posters/medina-riad.webp loading/posters/medina-riad-heat.webp loading/posters/medina-riad-rain.webp
+  loading/posters/medina-riad-night.webp loading/posters/medina-riad-twilight.webp
+  vintage-maps/monsoon.jpg loading/decks/monsoon.webp loading/monsoon-details.webp
+  loading/posters/monsoon.webp loading/posters/monsoon-day.webp loading/posters/monsoon-heat.webp
+  loading/posters/monsoon-night.webp loading/posters/monsoon-rain.webp loading/posters/monsoon-twilight.webp
   loading/field_biologist.webp loading/dr_nakamura.webp loading/bubbles.webp
   loading/decks/rig09.webp loading/decks/switchback.webp loading/embers.webp
   loading/decks/cloister.webp loading/decks/nightshift.webp loading/decks/isotope.webp loading/rain.webp
@@ -141,9 +250,12 @@ allow('/assets/hud/items',`
 `);
 
 const gameRoot=process.env.CHOKEPOINT_GAME_DIR || fileURLToPath(new URL('../../chokepoint-game',import.meta.url));
-// Only newer Frontenac and Sugar Shack builds share a civilian cast module.
-const castModule='/maps/shared/quebec-hostages.js';
-if (lstatSync(join(gameRoot,'dist',castModule),{throwIfNoEntry:false})?.isFile()) files.add(castModule);
+// The shared cast and Gorge geometry modules depend on the paired game
+// build. Only include these exact imports when the module is installed.
+for (const name of ['quebec-hostages','terrace-collision','launches']) {
+  const path='/maps/shared/'+name+'.js';
+  if (lstatSync(join(gameRoot,'dist',path),{throwIfNoEntry:false})?.isFile()) files.add(path);
+}
 
 // Audio packs are optional and generated at build time. Only expose verified
 // release names, never an arbitrary file added to the pack directory.

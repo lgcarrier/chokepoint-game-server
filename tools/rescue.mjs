@@ -16,11 +16,24 @@ try {
     page.on('response',r=>{ if(r.status()>=400) errors.push([r.status(),new URL(r.url()).pathname]); });
     return page;
   };
-  async function checkRescue(mapId) {
+  async function checkRescue(mapId,count=4) {
     const host=await open();
     await host.goto(server.url);
-    await host.selectOption('#map',mapId);
+    if (mapId==='marquee') {
+      const choices=()=>host.locator('#map option:enabled').evaluateAll(list=>list.map(o=>o.value));
+      const defusal=await choices();
+      assert.ok(!defusal.includes('marquee') && defusal.includes('chasm'));
+      await host.selectOption('#map','chasm');
+      await host.selectOption('#variant','hostage');
+      const rescue=await choices();
+      assert.ok(rescue.includes('marquee') && !rescue.includes('chasm'));
+      assert.ok(rescue.includes(await host.inputValue('#map')));
+      await host.selectOption('#map','marquee');
+      await host.selectOption('#variant','defusal');
+      assert.ok(defusal.includes(await host.inputValue('#map')));
+    }
     await host.selectOption('#variant','hostage');
+    await host.selectOption('#map',mapId);
     const href=await host.locator('#create-match').getAttribute('href');
     const {searchParams}=new URL(href,server.url);
     assert.equal(searchParams.get('variant'),'hostage');
@@ -47,12 +60,17 @@ try {
       });
       assert.equal(result.map,mapId);
       assert.equal(result.kind,'hostage');
-      assert.ok(Number.isInteger(result.castSeed));
-      assert.equal(new Set(result.skins).size,4);
-      assert.ok(result.skins.every(s=>cast.has(s)));
+      if (['caldera','aurora','monsoon','medina','marquee'].includes(mapId)) {
+        assert.equal(result.castSeed,undefined);
+        assert.ok(result.skins.every(Boolean));
+      } else {
+        assert.ok(Number.isInteger(result.castSeed));
+        assert.ok(result.skins.every(s=>cast.has(s)));
+      }
+      assert.equal(new Set(result.skins).size,count);
       assert.deepEqual(result.skins,result.hostSkins);
       assert.deepEqual(result.rendered,result.hostSkins);
-      assert.equal(result.count,4);
+      assert.equal(result.count,count);
       assert.ok(result.ready);
       assert.match(result.status,/Hostages|Otages/);
       return result;
@@ -65,6 +83,11 @@ try {
     await Promise.all(pages.map(page=>page.close()));
   }
   for (const mapId of ['frontenac','sugar-shack']) await checkRescue(mapId);
+  await checkRescue('caldera',2);
+  await checkRescue('aurora',2);
+  await checkRescue('monsoon',2);
+  await checkRescue('medina',2);
+  await checkRescue('marquee');
 } catch(error) {
   console.error(errors.slice(0,6));
   for (const context of browser.contexts()) for (const page of context.pages())

@@ -246,7 +246,8 @@ export function createPrivateRooms({inviteMs=300_000,reserveMs:reserve,waitingMs
     // Only this browser may then load the game and open its guest socket.
     function redeem(packet) {
       const now=performance.now();
-      if (packet.mode!==mode || (packet.mapId ?? 'frontenac')!==mapId || (packet.variant ?? 'defusal')!==variant || closed || isExpired(now) || finished()) return;
+      const {mapId:requestedMap='frontenac',variant:requestedVariant='defusal'}=packet;
+      if (packet.mode!==mode || requestedMap!==mapId || requestedVariant!==variant || closed || isExpired(now) || finished()) return;
       if (packet.spectator===true) {
         if (!canWatch(packet.invite,now)) return;
         const current={key:newSecret(),mode,mapId,variant,room,spectator:true};

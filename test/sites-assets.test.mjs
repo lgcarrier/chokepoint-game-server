@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {dist,MULTIPLAYER_MAPS,RESCUE_MAPS} from '../src/game.mjs';
+import {dist,MULTIPLAYER_MAPS} from '../src/game.mjs';
 import {isFrimasAsset} from '../src/frimas-assets.mjs';
 import {prepareSitesAssets} from '../tools/sites-assets.mjs';
 
@@ -20,7 +20,7 @@ test('Sites game fragment contains only multiplayer scenes and starts both prese
   const ids=MULTIPLAYER_MAPS;
   const expected=(await readdir(original,{recursive:true})).filter(p=>isFrimasAsset('/'+p));
   expected.push('THIRD_PARTY_NOTICES.md','vendor/three/LICENSE','rendering/smaa/LICENSE.txt');
-  for (const name of ['frimas','frimas-world','human-combat','human-controllers'])
+  for (const name of ['frimas','frimas-world','human-combat','human-controllers','interactive-worlds','layered-level'])
     expected.push('engine/simulation/'+name+'.js');
   const paths=[];
   let bytes=0;
@@ -43,8 +43,12 @@ test('Sites game fragment contains only multiplayer scenes and starts both prese
   assert.equal(output.bytes,bytes);
   assert.match(output.build,/^[0-9a-f]{20}$/);
   const remaining=JSON.parse(await readFile(join(dir,'registry.json'),'utf8'));
-  assert.deepEqual(remaining.map(m=>[m.id,m.variants.map(v=>v.id)]),
-    ids.map(id=>[id,RESCUE_MAPS.includes(id) ? ['defusal','hostage'] : ['defusal']]));
+  const registry=JSON.parse(await readFile(new URL('registry.json',original),'utf8'));
+  const expectedLayouts=registry.filter(m=>!m.package).map(({id,variants})=>
+    [id,['defusal','hostage'].filter(mode=>variants.some(v=>v.id===mode))]).filter(([,modes])=>modes.length);
+  assert.deepEqual(remaining.map(m=>[m.id,m.variants.map(v=>v.id)]).sort(),expectedLayouts.sort());
+  assert.equal(remaining.length,31);
+  assert.equal(remaining.flatMap(m=>m.variants).length,55);
   const {worlds}=await import(pathToFileURL(join(dir,'maps/official/worlds.js')));
   assert.deepEqual(Object.keys(worlds),ids);
   const full=(await import(new URL('maps/official/worlds.js',original))).worlds;

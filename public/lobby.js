@@ -2,7 +2,10 @@ const language = window.CZMapLanguage;
 const query = new URLSearchParams(location.search).get('lang');
 const toggle = document.getElementById('language');
 const variant = document.getElementById('variant');
-const rescueMaps = variant.dataset.rescue.split(' ');
+const available = {
+  defusal:variant.dataset.defusal.split(' '),
+  hostage:variant.dataset.rescue.split(' '),
+};
 const map = document.getElementById('map');
 const create = document.getElementById('create-match');
 const hint = document.getElementById('invite-hint');
@@ -25,10 +28,11 @@ function render() {
   toggle.querySelector('span').textContent = lang==='fr' ? 'English' : 'Français';
   for (const label of labels) label.node.textContent = label[lang];
   map.setAttribute('aria-label',lang==='fr' ? 'Carte' : 'Map');
+  const choices=available[variant.value];
   for (const option of map.options) {
-    option.disabled=variant.value==='hostage' && !rescueMaps.includes(option.value);
+    option.disabled=option.hidden=!choices.includes(option.value);
   }
-  if (map.selectedOptions[0].disabled) map.value=rescueMaps[0];
+  if (!choices.includes(map.value)) map.value=choices[0];
   const poster=map.value==='frontenac' ? 'backgrounds/frimas.webp' : 'vintage-maps/'+map.value+'.jpg';
   const image=document.querySelector('.poster img');
   if (!image.src.endsWith('/'+poster)) image.src='/assets/launcher/'+poster;

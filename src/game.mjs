@@ -15,13 +15,28 @@ if (!gameBuild) throw Error('Missing Chokepoint build ID. Rebuild the game befor
 export const protocol=7;
 const simulation = pathToFileURL(join(dist,'engine/simulation/frimas.js'));
 const engine=await import(simulation);
-if (engine.FRIMAS_PROTOCOL!==protocol || !Array.isArray(engine.MULTIPLAYER_MAPS)) throw Error('Incompatible game build. Rebuild the matching chokepoint-game checkout.');
-export const {createFrimasSimulation,MULTIPLAYER_MAPS,TICK_RATE,MAX_REWIND_TICKS}=engine;
+if (engine.FRIMAS_PROTOCOL!==protocol || typeof engine.supportsMultiplayerMission!=='function')
+  throw Error('Incompatible game build. Rebuild the matching chokepoint-game checkout.');
+export const {createFrimasSimulation,MULTIPLAYER_MAPS,MULTIPLAYER_DEFUSAL_MAPS:DEFUSAL_MAPS,
+  MULTIPLAYER_RESCUE_MAPS:RESCUE_MAPS,supportsMultiplayerMission,TICK_RATE,MAX_REWIND_TICKS}=engine;
 export const {actorCrosshairSpread}=await import(new URL('../combat/firearms.js',simulation));
-// Ship only the rescue layouts present in this exact game build.
+
+// One catalog for the local lobby, guest invitation and Sites package. Fail
+// before opening rooms if the simulation and the built registry disagree.
 const registry=JSON.parse(await readFile(join(dist,'registry.json'),'utf8'));
-export const RESCUE_MAPS=MULTIPLAYER_MAPS.filter(id=>engine.MULTIPLAYER_VARIANTS?.includes('hostage') &&
-  registry.find(map=>map.id===id)?.variants.some(v=>v.id==='hostage'));
+export const multiplayerMaps=MULTIPLAYER_MAPS.map(id=>{
+  const map=registry.find(row=>row.id===id);
+  if (!map || map.package) throw Error('Missing official multiplayer map '+id);
+  const variants=[];
+  for (const mode of ['defusal','hostage']) {
+    const mission=map.variants.find(row=>row.id===mode);
+    if (!!mission!==supportsMultiplayerMission(id,mode))
+      throw Error('Multiplayer layout mismatch for '+id+' / '+mode);
+    if (mission) variants.push(mission);
+  }
+  if (!variants.length) throw Error('No multiplayer layout for '+id);
+  return {...map,variants};
+});
 export const seed = 18;
 export const modes = new Map([
   ['coop', ['OPS-0','OPS-1']],

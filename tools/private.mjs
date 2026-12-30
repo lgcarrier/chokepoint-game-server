@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import {parseArgs} from 'node:util';
 import {chromium} from 'playwright';
 import {startServer} from '../src/server.mjs';
-import {MULTIPLAYER_MAPS} from '../src/game.mjs';
+import {supportsMission} from '../src/missions.mjs';
 
-const {values:{mode,map:mapId}}=parseArgs({options:{
-  mode:{type:'string'},map:{type:'string',default:'frontenac'},
+const {values:{mode,map:mapId,variant}}=parseArgs({options:{
+  mode:{type:'string'},map:{type:'string',default:'frontenac'},variant:{type:'string',default:'defusal'},
 }});
-if (!MULTIPLAYER_MAPS.includes(mapId)) throw Error('Expected --map '+MULTIPLAYER_MAPS.join(', '));
+if (!supportsMission(mapId,variant)) throw Error('Unsupported --map and --variant combination');
 if (mode && !['coop','versus'].includes(mode)) throw Error('Expected --mode coop or --mode versus');
 const navigation={waitUntil:'domcontentloaded'};
 
@@ -73,6 +73,7 @@ async function play(browser,url,mode) {
     assert.equal(welcome.seat,client.seat);
     assert.equal(welcome.mode,mode);
     assert.equal(welcome.mapId,mapId);
+    assert.equal(welcome.variant ?? 'defusal',variant);
     assert.equal(await page.evaluate(()=>window.__CHOKEPOINT_MAP.id),mapId);
     if (role==='guest') assert.ok(!welcome.invite,'Guest received a private invitation');
     const clean=new URL(page.url());
@@ -103,6 +104,7 @@ async function play(browser,url,mode) {
   try {
     const host=await open();
     await host.page.goto(url+'/',navigation);
+    await host.page.locator('#variant').selectOption(variant);
     await host.page.locator('#map').selectOption(mapId);
     await host.page.locator('label[for='+mode+']').click();
     await host.page.locator('#create-match').click();
@@ -115,7 +117,10 @@ async function play(browser,url,mode) {
     assert.ok(await copy.isVisible() && await copy.isEnabled());
     const link=await field.inputValue(), invite=new URL(link);
     assert.ok(invite.origin===url && invite.pathname==='/invite/'+mode+'/'+initial.room);
-    assert.equal(invite.search,mapId==='frontenac' ? '' : '?map='+mapId);
+    const expected=new URLSearchParams();
+    if (mapId!=='frontenac') expected.set('map',mapId);
+    if (variant!=='defusal') expected.set('variant',variant);
+    assert.equal(invite.searchParams.toString(),expected.toString());
     assert.ok(/^#[\w-]{43}$/.test(invite.hash),'Invalid invite fragment');
     secrets.add(invite.hash.slice(1));
 

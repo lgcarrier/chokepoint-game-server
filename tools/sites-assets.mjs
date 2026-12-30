@@ -5,9 +5,9 @@ import {copyFile,lstat,mkdir,readFile,realpath,rm,stat,writeFile} from 'node:fs/
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {frimasAssets} from '../src/frimas-assets.mjs';
-import {dist, MULTIPLAYER_MAPS, RESCUE_MAPS} from '../src/game.mjs';
+import {dist, multiplayerMaps} from '../src/game.mjs';
 
-const simulation=['frimas','frimas-world','human-combat','human-controllers'];
+const simulation=['frimas','frimas-world','human-combat','human-controllers','interactive-worlds','layered-level'];
 const notices=['THIRD_PARTY_NOTICES.md','vendor/three/LICENSE','rendering/smaa/LICENSE.txt'];
 
 async function source(path) {
@@ -20,22 +20,15 @@ async function source(path) {
 }
 
 export async function multiplayerCatalog() {
-  const registry=JSON.parse(await readFile(await source('registry.json'),'utf8'));
   const worlds=await readFile(await source('maps/official/worlds.js'),'utf8');
   const data=JSON.parse(worlds.replace(/^export const worlds = /,'').replace(/;\s*$/,''));
-  const maps=[], bounds={};
-  for (const id of MULTIPLAYER_MAPS) {
-    const map=registry.find(row=>row.id===id);
-    const mission=map?.variants.find(row=>row.id==='defusal');
-    if (!mission || map.package || !data[id]) throw Error('Missing official Defusal map '+id);
-    // Keep Defusal first for existing links. Admit only the rescue variant
-    // offered by this build, even on maps with additional solo missions.
-    const rescue=RESCUE_MAPS.includes(id) && map.variants.find(row=>row.id==='hostage');
-    maps.push({...map,variants:rescue ? [mission,rescue] : [mission]});
+  const bounds={};
+  for (const {id} of multiplayerMaps) {
+    if (!data[id]) throw Error('Missing official multiplayer bounds for '+id);
     bounds[id]=data[id];
   }
   return new Map([
-    ['registry.json',JSON.stringify(maps)+'\n'],
+    ['registry.json',JSON.stringify(multiplayerMaps)+'\n'],
     ['maps/official/worlds.js','export const worlds = '+JSON.stringify(bounds)+';\n'],
   ]);
 }
