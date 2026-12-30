@@ -78,5 +78,8 @@ export function restrictView(game,recipient,packet) {
   // is behind cover. Pin/launch coordinates would disclose their pose.
   const equipment=packet.equipment.filter(e=>e.name==='detonate' || e.name==='smokeEnd' ||
     (e.name==='bounce' ? exposed(e.position) : known.has(e.ownerId)));
-  return {...packet,fairPlay:true,players,objective,events,drops,equipment};
+  // The canister can enter view while its thrower remains behind cover.
+  // Never forward an unseen projectile, even from a visible thrower.
+  const projectiles=packet.projectiles?.filter(p=>exposed(p.position));
+  return {...packet,fairPlay:true,players,objective,events,drops,equipment,projectiles};
 }

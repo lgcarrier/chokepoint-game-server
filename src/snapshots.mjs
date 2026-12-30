@@ -88,7 +88,12 @@ export function snapshot(game,status,seat,ack,journal,fairPlay=false,prepareAsse
   const packet={
     type:'state',tick:game.tick,status,...(seat===null ? {} : {ack}),phase,round,elapsed,roundElapsed,remaining,
     freezeRemaining,score,winner,reason,objective:game.objectiveSnapshot?.() ?? objective,
-    drops:drops.map(({item,position,owner})=>({item,position,owner})),
+    // The suppressor is visible on the weapon. Keep magazine counts,
+    // reserves and other private magazine state on the host.
+    drops:drops.map(({item,position,owner,ammo})=>({item,position,owner,
+      ...(ammo?.silenced && {ammo:{silenced:true}})})),
+    // A state can arrive without its throw cue after a reconnect or reveal.
+    projectiles:game.projectileSnapshot?.(),
     players:players.map(p=>player(game,p,seat,observedTeam,recipient?.team,prepareTeam)),events,equipment:journal.equipment,
   };
   if (objective?.kind==='hostage' && recipient?.alive && recipient.team==='OPS') {

@@ -36,6 +36,7 @@ scripts('/engine/simulation',`
   operator-data operator-frames operator-shapes operator-state round-bots round sounds
 `);
 scripts('/engine/sprites','actors atlas c4 carrier controller gear gear-preload gear-renderer match-preload network-gear opening-sheets operator operator-pages operator-picker operator-pose view-cache visitor');
+scripts('/engine/sprites','ground-weapons ground-placement grenade-flight');
 allow('/local','client.css client.js connection.js match-menu.js match-options.js private.css private.js reconciliation.js view.js observer.js');
 
 // The standard boot imports mods.js and its shared kit definitions. Several
@@ -313,6 +314,8 @@ allow(vintage+'ui',`
 allow(vintage+'uniforms',operators+' vip','.png');
 allow(vintage+'weapons',gear+' defuse-c4','.webp');
 allow(vintage+'props',gear+' defusal_kit ballistic_vest vest_helmet nvg kestrel_m4-suppressed rh_45_covert-suppressed','.webp');
+allow(vintage+'ground','profiles.json');
+allow(vintage+'ground',gear+' ballistic_shield defusal_kit kestrel_m4-suppressed rh_45_covert-suppressed','.webp');
 atlas('c4-brick','world');
 // Whole-body aliases point at the unarmed atlas. Other item pages are
 // requested only for the current loadout, action and camera elevation.

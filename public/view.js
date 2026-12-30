@@ -142,12 +142,92 @@ export function createWeaponView(game,rules) {
   };
 }
 
-// Reuse the native projectile integrator only to animate props in flight.
-// The server supplies actual bounces, explosions, damage and smoke lifetime.
+// Keep one render object per physical drop, including two identical guns
+// dropped at the very same position. Never mutate the host's packet.
+export function reconcileDrops(previous,drops) {
+  const available=previous.slice();
+  return drops.map(drop=>{
+    const i=available.findIndex(old=>old.item===drop.item && old.owner===drop.owner &&
+      old.position.x===drop.position.x && old.position.y===drop.position.y &&
+      old.position.z===drop.position.z && !!old.ammo?.silenced===!!drop.ammo?.silenced);
+    return i<0 ? drop : available.splice(i,1)[0];
+  });
+}
+
+// The host owns bounces and detonations. Move a private copy between
+// snapshots only, using the game's own projectile integrator. A reconnect
+// or newly visible grenade needs no earlier throw event or owner pose.
+export function createProjectileView(game, moveProjectile) {
+  const props=new Map();
+  function remove(id) {
+    const p=props.get(id);
+    if (!p) return;
+    p.prop.root.removeFromParent();
+    p.prop.dispose();
+    props.delete(id);
+  }
+  function reset() {
+    for (const id of props.keys()) remove(id);
+  }
+  function draw(p,dt) {
+    if (p.prop.updateFlight) p.prop.updateFlight(p,dt);
+    else p.prop.root.position.copy(p.position);
+  }
+  function place({id,type,position,velocity,bounces=0},now,settled=false) {
+    let p=props.get(id);
+    if (!p || p.type!==type) {
+      if (p) remove(id);
+      const prop=game.vintageAssets.groundWeapons?.createProjectile(type) ?? game.vintageAssets.createWorldProp(type);
+      prop.ready.catch(error=>console.error('Grenade asset',error));
+      game.scene.add(prop.root);
+      // No projectile ID here. That disables synthetic bounce cues.
+      p={type,prop,position:new game.THREE.Vector3(),velocity:new game.THREE.Vector3(),time:now};
+      props.set(id,p);
+    }
+    p.settled=settled;
+    p.position.copy(position);
+    p.velocity.copy(velocity);
+    p.bounces=bounces;
+    draw(p,Math.max(0,now-p.time));
+    p.time=now;
+  }
+  // Protocol 7 hosts from before pose snapshots sent only equipment cues.
+  // Never use this path for a filtered (even empty) list of visible poses.
+  function legacyCue(event,now) {
+    const {name,id,type,ownerId}=event;
+    if (name==='throw') {
+      place(event,now);
+      props.get(id).ownerId=ownerId;
+    } else if (name==='bounce') props.get(id)?.position.copy(event.position);
+    else if (name==='detonate' && type!=='smoke_grenade') {
+      remove(id ?? [...props].find(([,p])=>p.type===type && p.ownerId===ownerId)?.[0]);
+    }
+  }
+  function sync(rows,now) {
+    for (const [id,p] of props) if (!p.settled && !rows.some(row=>row.id===id)) remove(id);
+    for (const row of rows) place(row,now);
+  }
+  function settle(id,position,now) {
+    place({id,type:'smoke_grenade',position,velocity:{x:0,y:0,z:0},bounces:1},now,true);
+  }
+  function advance(now) {
+    for (const p of props.values()) {
+      if (p.settled) continue;
+      while (p.time+1/60<=now+1e-8) {
+        moveProjectile(p,1/60);
+        draw(p,1/60);
+        p.time+=1/60;
+      }
+    }
+  }
+  return {sync,settle,remove,advance,reset,legacyCue};
+}
+
 function createEffects(game, createGrenadeSimulation, exposure) {
   const vec = p => new game.THREE.Vector3(p.x, p.y, p.z);
   const {moveProjectile,clouds:smokeVolumes,occludes} = createGrenadeSimulation({physics:game.physics});
-  const props = new Map(), clouds = new Map();
+  const flights=createProjectileView(game,moveProjectile);
+  const clouds=new Map();
   const smoke = overlay('cp-smoke-screen'), flash = overlay('cp-flash-screen');
   const flashes = exposure.envelope();
   const screen = (node, alpha) => {
@@ -155,16 +235,8 @@ function createEffects(game, createGrenadeSimulation, exposure) {
     node.style.opacity = String(alpha);
   };
 
-  function remove(id) {
-    const prop = props.get(id)?.prop;
-    if (!prop) return;
-    prop.root.removeFromParent();
-    prop.dispose();
-    props.delete(id);
-  }
-
   function reset() {
-    for (const id of props.keys()) remove(id);
+    flights.reset();
     for (const id of clouds.keys()) game.events.emit('equipment:smokeEnd', {id});
     clouds.clear();
     smokeVolumes.length=0;
@@ -172,23 +244,12 @@ function createEffects(game, createGrenadeSimulation, exposure) {
   }
 
   function ingest(event, now) {
-    const {name, type, id, ownerId} = event;
+    const {name, type, id} = event;
     const position = event.position && vec(event.position);
-    if (name === 'throw') {
-      remove(id);
-      const prop = game.vintageAssets.createWorldProp(type);
-      prop.ready.catch(error => console.error('Grenade asset',error));
-      prop.root.position.copy(position);
-      game.scene.add(prop.root);
-      // No projectile ID here. That disables synthetic bounce cues.
-      props.set(id, {type, ownerId, prop, position, velocity:vec(event.velocity), bounces:0, time:now});
-    } else if (name === 'bounce') {
-      props.get(id)?.position.copy(position);
-    } else if (name === 'detonate') {
-      const thrown = id ?? [...props].find(([,p]) => p.ownerId === ownerId && p.type === type)?.[0];
-      remove(thrown);
+    if (name === 'detonate') {
       if (type === 'frag_grenade') game.fx.explosion(position, 1.2, true);
       if (type === 'smoke_grenade') {
+        flights.settle(id,position,now);
         clouds.set(id, {position, start:now - (event.age ?? 0), duration:event.duration, radius:event.radius, next:now});
         if (event.age > 0) return;
       }
@@ -199,28 +260,21 @@ function createEffects(game, createGrenadeSimulation, exposure) {
         const dominant = flashes.add(sample, now);
         event = {...event, exposure:sample, dominant};
       }
-    } else if (name === 'smokeEnd') clouds.delete(id);
+    } else if (name === 'smokeEnd') {
+      clouds.delete(id);
+      flights.remove(id);
+    }
     game.events.emit('equipment:' + name, {...event, position});
   }
 
   function render(now, actor) {
-    for (const [id,p] of props) {
-      if (now - p.time > .5) {
-        remove(id);
-        continue;
-      }
-      while (p.time + 1/60 <= now + 1e-8) {
-        moveProjectile(p, 1/60);
-        p.time += 1/60;
-      }
-      p.prop.root.position.copy(p.position);
-    }
     let density = 0;
     smokeVolumes.length=0;
     for (const [id,c] of clouds) {
       const age = now - c.start, left = c.duration - age;
       if (left <= 0) {
         clouds.delete(id);
+        flights.remove(id);
         game.events.emit('equipment:smokeEnd', {id});
         continue;
       }
@@ -246,7 +300,7 @@ function createEffects(game, createGrenadeSimulation, exposure) {
     const impairment = Math.max(0, (actor?.blindedUntil ?? 0) - now);
     screen(flash, Math.max(flashes.opacity(now), clamp(impairment/12)));
   }
-  return {reset, ingest, render, occludes};
+  return {reset, ingest, render, occludes, flights};
 }
 
 // Interpolate only known poses. The render tick sent with each input must
@@ -506,10 +560,7 @@ export async function createView(playing,config,menuOpen,nickname,operator,sendC
       }
       state.objective={...objective,hostages:actors};
     } else state.objective = {kits:[], ...objective};
-    // Stable references avoid reallocating a Three.js prop every snapshot.
-    state.drops = snapshot.drops.map(drop => state.drops.find(old => old.item === drop.item &&
-      old.position.x === drop.position.x && old.position.y === drop.position.y &&
-      old.position.z === drop.position.z && old.ammo?.silenced === drop.ammo?.silenced) ?? drop);
+    state.drops = reconcileDrops(fresh ? [] : state.drops,snapshot.drops);
     local = roster.get(seat);
     if (seat!==null && !local) throw Error('Missing assigned seat');
     game.matchRounds.snapshotMarkers?.(snapshot.status==='playing' ? local : null);
@@ -541,7 +592,11 @@ export async function createView(playing,config,menuOpen,nickname,operator,sendC
       }
       if (state.events.length > 256) state.events.splice(0, state.events.length - 256);
     }
-    for (const event of snapshot.equipment) effects.ingest(event, snapshot.elapsed);
+    for (const event of snapshot.equipment) {
+      if (!snapshot.projectiles) effects.flights.legacyCue(event,snapshot.elapsed);
+      effects.ingest(event,snapshot.elapsed);
+    }
+    if (snapshot.projectiles) effects.flights.sync(snapshot.projectiles,snapshot.elapsed);
   }
 
   function render(dt, look, predicted, aimHeld) {
@@ -561,6 +616,7 @@ export async function createView(playing,config,menuOpen,nickname,operator,sendC
     const focused=current.status==='playing' && fpv && state.phase!=='roundEnd' && !menuOpen();
     weaponView.update(focused ? fpv : null,state,dt,now,fpv===local ? aimHeld : undefined);
     game.render.suspendAdaptation=current.status!=='playing' || !!menuOpen();
+    effects.flights.advance(now);
     game.matchQA.step(seconds);
     if (state.phase==='freeze') preparation.drew(current,clock);
     game.matchRounds.radio.update(seconds);
